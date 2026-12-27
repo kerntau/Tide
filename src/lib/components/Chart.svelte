@@ -33,6 +33,7 @@
   interface Props {
     buckets: ChartBucket[];
     desktop?: boolean;
+    inspectBucket?: (key: string, label: string) => void;
     highlightedKey?: string;
     legend?: Snippet;
     dataKey: string;
@@ -42,7 +43,7 @@
     /** Null hides the "by project" option. */
     projectBuckets?: ChartBucket[] | null;
   }
-  let { buckets, dataKey, deviceBuckets, agentBuckets, projectBuckets, projectAvailable, desktop = false, legend, highlightedKey = $bindable("") }: Props = $props();
+  let { buckets, dataKey, deviceBuckets, agentBuckets, projectBuckets, projectAvailable, desktop = false, inspectBucket, legend, highlightedKey = $bindable("") }: Props = $props();
 
   // Project segments share the device palette; "No project" stays gray.
   // (A fixed color: SVG fill attributes do not resolve CSS variables.)
@@ -56,25 +57,23 @@
   }
   let canGroupProjects = $derived(projectAvailable ?? !!projectBuckets);
 
+  // 单一来源或缺少项目信息时只临时显示模型，切回汇总后沿用用户所选分组。
+  let segmentMode = $derived(
+    ($chartSegmentMode === "device" && !deviceBuckets) ||
+    ($chartSegmentMode === "agent" && !agentBuckets?.length) ||
+    ($chartSegmentMode === "project" && !canGroupProjects) ? "model" : $chartSegmentMode
+  );
+
   // Color function based on segment mode.
   let segmentColorFn = $derived(
-    $chartSegmentMode === "device" && deviceBuckets
+    segmentMode === "device" && deviceBuckets
       ? deviceColor
-      : $chartSegmentMode === "agent" && agentBuckets
+      : segmentMode === "agent" && agentBuckets
         ? sourceColor
-        : $chartSegmentMode === "project" && projectBuckets
+        : segmentMode === "project" && projectBuckets
         ? projectColor
         : modelColor
   );
-
-  // Auto-reset to "model" when the selected split's buckets disappear.
-  $effect(() => {
-    if ((!deviceBuckets && $chartSegmentMode === "device") ||
-        (!agentBuckets?.length && $chartSegmentMode === "agent") ||
-        (!canGroupProjects && $chartSegmentMode === "project")) {
-      chartSegmentMode.set("model");
-    }
-  });
 
   let hiddenModels = $state<string[]>([]);
   $effect(() => {
@@ -83,20 +82,20 @@
   });
 
   let segmentNoun = $derived(
-    $chartSegmentMode === "device" && deviceBuckets
+    segmentMode === "device" && deviceBuckets
       ? $tr.chart.nounDevice
-      : $chartSegmentMode === "agent" && agentBuckets
+      : segmentMode === "agent" && agentBuckets
         ? "Agent"
-        : $chartSegmentMode === "project" && projectBuckets
+        : segmentMode === "project" && projectBuckets
         ? $tr.chart.nounProject
         : $tr.chart.nounModel
   );
 
   // 项目聚合只返回有用量的时间桶，沿用模型横轴，保留没有活动的时段。
   let activeBuckets = $derived.by(() => {
-    if ($chartSegmentMode === "device" && deviceBuckets) return deviceBuckets;
-    if ($chartSegmentMode === "agent" && agentBuckets?.length) return agentBuckets;
-    if ($chartSegmentMode !== "project" || !projectBuckets) return buckets;
+    if (segmentMode === "device" && deviceBuckets) return deviceBuckets;
+    if (segmentMode === "agent" && agentBuckets?.length) return agentBuckets;
+    if (segmentMode !== "project" || !projectBuckets) return buckets;
     if (!desktop) return projectBuckets;
     const byTime = new Map(projectBuckets.map((bucket) => [bucket.sort_key, bucket]));
     return buckets.map((bucket) => byTime.get(bucket.sort_key) ?? { ...bucket, total: 0, segments: [] });
@@ -115,7 +114,7 @@
   // is in the chosen metric.
   let filteredBuckets = $derived(
     activeBuckets.map((b) => {
-      const segs = $chartSegmentMode === "model"
+      const segs = segmentMode === "model"
         ? b.segments.filter((s) => !hiddenModels.includes(s.model_key))
         : b.segments;
       return { ...b, label: $tr.chart.bucketLabel(b.label, b.sort_key), segments: segs, total: segs.reduce((sum, s) => sum + val(s), 0) };
@@ -146,6 +145,47 @@
     return ticks;
   });
   let hoveredIdx = $state(-1);
+  let keyboard = $state(false);
+  let pointed = $derived(visibleBuckets[hoveredIdx]);
+  let tooltip = $state<ReturnType<typeof ChartTooltip>>();
+
+  // 柱状图按格划分，折线图以相邻点的中线划分。只保留一个键盘焦点。
+  function pointAt(event: MouseEvent) {
+    const count = visibleBuckets.length;
+    if (!count || !plotWidth) return;
+    keyboard = false;
+    const fraction = Math.max(0, Math.min(1, event.offsetX / plotWidth));
+    const index = $chartMode === "line" ? Math.round(fraction * (count - 1)) : Math.floor(fraction * count);
+    onEnter(Math.min(count - 1, index));
+  }
+
+  function focusBucket(index: number) {
+    const count = visibleBuckets.length;
+    if (!count) return;
+    keyboard = true;
+    onEnter(Math.max(0, Math.min(index, count - 1)));
+    const x = $chartMode === "line" && count > 1 ? hoveredIdx / (count - 1) : (hoveredIdx + 0.5) / count;
+    tooltip?.aim(x);
+  }
+
+  function moveBucket(event: KeyboardEvent) {
+    const last = visibleBuckets.length - 1;
+    if (event.key === "Escape") {
+      onLeave();
+      return;
+    }
+    const from = hoveredIdx < 0 ? last : hoveredIdx;
+    const to = event.key === "ArrowLeft" ? from - 1 : event.key === "ArrowRight" ? from + 1
+      : event.key === "Home" ? 0 : event.key === "End" ? last : null;
+    if (to == null) return;
+    event.preventDefault();
+    focusBucket(to);
+  }
+
+  function drillDown(event: MouseEvent) {
+    if (event.detail) pointAt(event);
+    if (pointed?.sort_key && pointed.segments.length) inspectBucket?.(pointed.sort_key, pointed.label);
+  }
 
   // The detail panel has two pieces of state: `displayedIdx` says which
   // bucket's rows are in the DOM, `detailOpen` says whether the panel is
@@ -226,6 +266,7 @@
   }
 
   function onLeave() {
+    keyboard = false;
     hoveredIdx = -1;
     if (desktop) return;
     if (hoverTimer) { clearTimeout(hoverTimer); hoverTimer = null; }
@@ -281,7 +322,7 @@
   // In device-segment mode, map raw device keys → friendly display names
   // (collision-aware). Null in model mode so model names render unchanged.
   let deviceNameMap = $derived.by(() => {
-    if ($chartSegmentMode !== "device") return null;
+    if (segmentMode !== "device") return null;
     const keys = new Set<string>();
     for (const b of visibleBuckets) {
       for (const s of b.segments) keys.add(s.model_key);
@@ -344,7 +385,7 @@
   // chart's entrance, which re-keying (tab, mode, metric) brings back.
   let totalToggled = $state(false);
   $effect(() => {
-    void dataKey; void $chartMode; void $chartMetric; void $chartSegmentMode;
+    void dataKey; void $chartMode; void $chartMetric; void segmentMode;
     totalToggled = false;
     if (desktop) {
       highlightedKey = "";
@@ -651,16 +692,16 @@
       </div>
       {#if deviceBuckets || canGroupProjects || agentBuckets?.length}
         <div class="mode-toggle seg-toggle">
-          <button type="button" class:on={$chartSegmentMode === "model"} aria-pressed={$chartSegmentMode === "model"} title={$tr.chart.byModel} onclick={() => chartSegmentMode.set("model")}>{desktop ? $tr.breakdown.models : "M"}</button>
+          <button type="button" class:on={segmentMode === "model"} aria-pressed={segmentMode === "model"} title={$tr.chart.byModel} onclick={() => chartSegmentMode.set("model")}>{desktop ? $tr.breakdown.models : "M"}</button>
           {#if deviceBuckets}
-            <button type="button" class:on={$chartSegmentMode === "device"} title={$tr.chart.byDevice} onclick={() => chartSegmentMode.set("device")}>D</button>
+            <button type="button" class:on={segmentMode === "device"} title={$tr.chart.byDevice} onclick={() => chartSegmentMode.set("device")}>D</button>
           {/if}
           {#if agentBuckets?.length}
-            <button type="button" class:on={$chartSegmentMode === "agent"} aria-pressed={$chartSegmentMode === "agent"}
+            <button type="button" class:on={segmentMode === "agent"} aria-pressed={segmentMode === "agent"}
               title="按应用来源分组" onclick={() => chartSegmentMode.set("agent")}>来源</button>
           {/if}
           {#if canGroupProjects}
-            <button type="button" class:on={$chartSegmentMode === "project"} aria-pressed={$chartSegmentMode === "project"} title={$tr.chart.byProject} onclick={() => chartSegmentMode.set("project")}>{desktop ? $tr.breakdown.projects : "P"}</button>
+            <button type="button" class:on={segmentMode === "project"} aria-pressed={segmentMode === "project"} title={$tr.chart.byProject} onclick={() => chartSegmentMode.set("project")}>{desktop ? $tr.breakdown.projects : "P"}</button>
           {/if}
         </div>
       {/if}
@@ -711,7 +752,7 @@
   {#snippet detailRows(displayed: ChartBucket)}
     {@const segs = sortedSegments(displayed)}
     <!-- 留出四分之一绘图区供提示框跟随指针，短窗口中把尾部条目合并。 -->
-    {@const capacity = Math.max(2, Math.min(9, Math.floor((plotHeight * 0.75 - 52) / 22)))}
+    {@const capacity = Math.max(2, Math.min(9, Math.floor((plotHeight * 0.8 - 70) / 22)))}
     {@const limit = desktop && segs.length > capacity ? capacity - 1 : segs.length}
     {@const extra = segs.length > limit ? segs.slice(limit) : []}
     <div class="detail-head">
@@ -834,7 +875,7 @@
               {#if sharedLegend}
                 {@const item = focus ?? arcs[0]}
                 <div class="pie-caption" title={item.name}>
-                  <span>{focus ? ($chartSegmentMode === "project" ? "当前项目" : $chartSegmentMode === "agent" ? "当前来源" : "当前模型") : byTokens ? "用量最高" : "费用最高"}</span>
+                  <span>{focus ? (segmentMode === "project" ? "当前项目" : segmentMode === "agent" ? "当前来源" : "当前模型") : byTokens ? "用量最高" : "费用最高"}</span>
                   <i style:background={segmentColorFn(item.key)}></i>
                   <b>{item.name}</b>
                   {#if compactPie || !focus}<strong>{shareLabel(item.pct * 100)}</strong>{/if}
@@ -1010,9 +1051,21 @@
       </div>
       {/key}
       {#if desktop && $chartMode !== "pie" && !noCost}
-        <ChartTooltip width={Math.max(166, Math.min(228, plotWidth / 2 - 16))}>
-          {#if hoveredIdx >= 0 && visibleBuckets[hoveredIdx]}
-            {@render detailRows(visibleBuckets[hoveredIdx])}
+        {#if inspectBucket && visibleBuckets.length}
+          <button type="button" class="time-probe" class:available={!!pointed?.segments.length}
+            aria-label={pointed ? bucketAriaLabel(pointed) + (pointed.segments.length ? "，回车查看请求" : "，无请求")
+              : "使用左右方向键选择时段，回车查看请求"}
+            aria-keyshortcuts="ArrowLeft ArrowRight Home End Enter Escape"
+            onpointerenter={pointAt} onpointermove={pointAt}
+            onfocus={(e) => { if (e.currentTarget.matches(":focus-visible")) focusBucket(visibleBuckets.length - 1); }}
+            onkeydown={moveBucket} onblur={onLeave} onclick={drillDown}></button>
+        {/if}
+        <ChartTooltip bind:this={tooltip} width={Math.max(166, Math.min(228, plotWidth / 2 - 16))}>
+          {#if pointed}
+            {@render detailRows(pointed)}
+            {#if inspectBucket && pointed.sort_key && pointed.segments.length}
+              <div class="inspect-hint">{keyboard ? "按回车" : "点击"}查看该时段请求</div>
+            {/if}
           {/if}
         </ChartTooltip>
       {/if}
@@ -1034,7 +1087,7 @@
   {/if}
 
   {#if legend}
-    {#key dataKey + $chartSegmentMode}
+    {#key dataKey + segmentMode}
       <div class="details">
         {@render legend()}
       </div>
@@ -1523,6 +1576,19 @@
   .desktop .y-axis { width: var(--axis-width); }
   .desktop .y-axis, .desktop .chart-body .chart-area { height: auto; min-height: 0; }
   .desktop .chart-area { min-width: 0; }
+  .time-probe {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    padding: 0;
+    background: transparent;
+    border: none;
+    cursor: crosshair;
+    touch-action: pan-y;
+  }
+  .time-probe.available { cursor: pointer; }
+  .time-probe:focus-visible { outline: 2px solid var(--tide); outline-offset: 3px; border-radius: 3px; }
+  .inspect-hint { color: var(--tide-secondary); font-size: var(--fs-small); margin-top: 6px; }
   @keyframes chartChange {
     from { opacity: .7; }
     to { opacity: 1; }

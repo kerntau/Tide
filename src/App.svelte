@@ -36,6 +36,7 @@
   const groupingKey = "tide-split-providers";
   let splitProviders = $state(localStorage.getItem(groupingKey) === "true");
   let page = $state<Page>("dashboard");
+  let origin = $state<(typeof pages)[number]>();
   let visitedMonitor = $state(false);
   let launching = $state(true);
   let background = $state(document.hidden);
@@ -98,12 +99,13 @@
     if (launching && (sampleError || (snapshot && page !== "dashboard"))) launching = false;
   });
 
-  function navigate(next: Page) {
+  function navigate(next: Page, drillDown = false) {
     if (next !== "dashboard") visitedMonitor = true;
     warningPanel?.hidePopover?.();
     surfaceMenu.hidePopover();
     // 切页只触发一次过渡，保留请求明细的筛选和滚动容器。
     if (page !== next) {
+      origin = drillDown && next === "requests" ? pages[navIndex] : undefined;
       pageMotion?.cancel();
       if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
         pageMotion = viewport.animate(
@@ -115,6 +117,12 @@
       refresh();
     }
     viewport.scrollTop = 0;
+  }
+
+  function returnToOrigin() {
+    if (!origin) return;
+    navigate(origin.id);
+    viewport.focus({ preventScroll: true });
   }
 
   async function openSession(id: string, agent: string) {
@@ -187,8 +195,13 @@
   }
 
   function handleShortcut(event: KeyboardEvent) {
-    if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey) return;
-    if (!(isMacOS() ? event.metaKey : event.ctrlKey) || document.querySelector("dialog[open]") || launching) return;
+    if (event.defaultPrevented || event.isComposing || event.shiftKey || launching || document.querySelector("dialog[open]")) return;
+    if (origin && event.altKey && event.key === "ArrowLeft" && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      returnToOrigin();
+      return;
+    }
+    if (event.altKey || !(isMacOS() ? event.metaKey : event.ctrlKey)) return;
     const key = event.key.toLowerCase();
     if (key === "k" || key === "f") {
       event.preventDefault();
@@ -407,6 +420,13 @@
     </div>
     <div class="tools">
       <h1>
+        {#if origin}
+          <button class="return-link" title={"返回" + origin.title + "  Alt+←"} aria-keyshortcuts="Alt+ArrowLeft"
+            aria-label={"返回" + origin.title} onclick={returnToOrigin}>
+            <Icon name="left" size={14} />{origin.title}
+          </button>
+          <span class="slash" aria-hidden="true">/</span>
+        {/if}
         {pages[navIndex].title}
         {#if page === "dashboard" && $activeProvider !== "all"}
           <Icon name="right" size={14} /><span>{AGENT_NAMES[$activeProvider] ?? $activeProvider}</span>
@@ -456,7 +476,7 @@
             onReady={launching ? () => { launching = false; } : undefined} />
         {/if}
         {#if visitedMonitor}
-          <MonitorViews bind:this={monitor} {background} {snapshot} {currency} {splitProviders} {page} {navigate} custom={selected !== null} />
+          <MonitorViews bind:this={monitor} {background} {snapshot} {currency} {splitProviders} {page} navigate={(next) => navigate(next, true)} custom={selected !== null} />
         {/if}
       {/key}
     {:else if sampleError}
@@ -708,7 +728,19 @@
     font-weight: 620;
   }
   h1 span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; color: var(--t2); }
-  h1 :global(svg) { color: var(--t3); }
+  h1 :global(svg), h1 .slash { color: var(--t3); }
+  .return-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 6px 4px 3px;
+    margin-left: -5px;
+    border-radius: var(--tide-control);
+    font: 500 13px/20px var(--tide-font);
+    color: var(--tide-secondary);
+    transition: color var(--t-fast), background var(--t-fast);
+  }
+  .return-link:hover { background: var(--surface-2); color: var(--tide); }
   .rail {
     grid-area: rail;
     display: flex;

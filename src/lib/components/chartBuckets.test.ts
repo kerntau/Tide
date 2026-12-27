@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ChartBucket } from "../types/index.js";
-import { filterVisibleChartBuckets, getXAxisLabels, shouldHideFutureBucket } from "./chartBuckets.js";
+import { chartRequestWindow, filterVisibleChartBuckets, getXAxisLabels, shouldHideFutureBucket } from "./chartBuckets.js";
 
 function bucket(label: string, sortKey?: string): ChartBucket {
   return {
@@ -101,5 +101,25 @@ describe("chartBuckets", () => {
     expect(getXAxisLabels(visibleBuckets)).toEqual(["Apr 1", "Apr 4", "Apr 6"]);
     expect(getXAxisLabels([bucket("Apr 1"), bucket("Apr 5")])).toEqual(["Apr 1", "Apr 5"]);
     expect(getXAxisLabels([bucket("Apr 5")])).toEqual(["Apr 5"]);
+  });
+});
+
+describe("看板时段追溯", () => {
+  it("使用原生时区偏移区分回拨的两个小时，并裁切五小时窗口的首尾", () => {
+    const first = Date.parse("2026-11-01T01:00:00-04:00") / 1000;
+    const range: [number, number] = [first + 37, first + 4280];
+    expect(chartRequestWindow("2026-11-01T01:00:00-0400", range)).toEqual([first + 37, first + 3600]);
+    expect(chartRequestWindow("2026-11-01T01:00:00-0500", range)).toEqual([first + 3600, first + 4280]);
+    expect(shouldHideFutureBucket("2026-11-01T01:00:00-0500", "day", 0, new Date(first * 1000))).toBe(true);
+  });
+
+  it("按本地月、日边界定位，不把下月第一秒算进去", () => {
+    const begin = new Date(2026, 11, 1).getTime() / 1000;
+    const midnight = new Date(2027, 0, 1).getTime() / 1000;
+    const range: [number, number] = [begin, midnight + 120];
+    expect(chartRequestWindow("2026-12", range)).toEqual([begin, midnight]);
+    expect(chartRequestWindow("2027-01-01", range)).toEqual([midnight, midnight + 120]);
+    expect(chartRequestWindow("2027-02-30", range)).toBeNull();
+    expect(chartRequestWindow(undefined, range)).toBeNull();
   });
 });

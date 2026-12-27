@@ -47,8 +47,36 @@ function parseMonthKey(sortKey: string): number | null {
 }
 
 function parseDateTimeKey(sortKey: string): number | null {
-  const timestamp = Date.parse(sortKey);
+  // 原生日志和各平台 WebView 对无冒号的时区偏移支持不同，先统一为 ISO 格式。
+  const timestamp = Date.parse(sortKey.replace(/([+-]\d{2})(\d{2})$/, "$1:$2"));
   return Number.isNaN(timestamp) ? null : timestamp;
+}
+
+/** 返回请求计入时间的左闭右开区间。滚动窗口两端和今天最后一格由后端实际查询边界裁切。 */
+export function chartRequestWindow(key: string | undefined, range: [number, number]): [number, number] | null {
+  if (!key) return null;
+  let start: number;
+  let end: number;
+  if (key.includes("T")) {
+    const time = parseDateTimeKey(key);
+    if (time == null) return null;
+    start = time / 1000;
+    end = start + 3600;
+  } else {
+    const date = DATE_KEY_RE.exec(key) ?? MONTH_KEY_RE.exec(key);
+    if (!date) return null;
+    const year = Number(date[1]);
+    const month = Number(date[2]) - 1;
+    const day = Number(date[3] ?? 1);
+    // 从本地日历取下一天，覆盖跨夏令时时长为 23 或 25 小时的日期。
+    const local = new Date(year, month, day);
+    if (local.getMonth() !== month || local.getDate() !== day) return null;
+    start = local.getTime() / 1000;
+    end = (date[3] ? new Date(year, month, day + 1) : new Date(year, month + 1, 1)).getTime() / 1000;
+  }
+  const since = Math.max(start, range[0]);
+  const until = Math.min(end, range[1]);
+  return since < until ? [since, until] : null;
 }
 
 export function shouldHideFutureBucket(
@@ -65,6 +93,10 @@ export function shouldHideFutureBucket(
       return bucketTime != null ? bucketTime > now.getTime() : false;
     }
     case "day": {
+      if (sortKey.includes("T")) {
+        const time = parseDateTimeKey(sortKey);
+        return time != null && time > now.getTime();
+      }
       const bucketHour = parseHourKey(sortKey);
       return bucketHour != null ? bucketHour > now.getHours() : false;
     }

@@ -9,6 +9,7 @@
   import { formatPeriodLabel } from "../utils/format.js";
   import Breakdown from "./Breakdown.svelte";
   import Chart from "./Chart.svelte";
+  import { chartRequestWindow } from "./chartBuckets.js";
   import DateNav from "./DateNav.svelte";
   import MetricsRow from "./MetricsRow.svelte";
   import TimeTabs from "./TimeTabs.svelte";
@@ -80,6 +81,16 @@
       model: byAgent ? "" : row.provider ? raw + " · " + row.provider : raw,
     });
   }
+  function inspectBucket(key: string, label: string) {
+    const bounds = data?.request_window && chartRequestWindow(key, data.request_window);
+    if (!bounds) return;
+    const [since, until] = bounds;
+    const day = new Date(since * 1000);
+    const caption = key.includes("T") ? (day.getMonth() + 1) + "月" + day.getDate() + "日 " + label
+      : key.length === 7 ? key.slice(0, 4) + "年" + label : label;
+    openWindow({ since, until, agent: $activeProvider === "all" ? "" : $activeProvider, label: caption });
+  }
+
   let docked = $derived(rowCount > 0 && reportHeight >= 318 + rowHeight * rowCount);
   let queued = false;
   let stopped = false;
@@ -185,6 +196,7 @@
             <Chart
               desktop
               bind:highlightedKey
+              {inspectBucket}
               buckets={data.chart_buckets}
               dataKey={result?.key ?? selection}
               projectBuckets={data.project_chart_buckets}

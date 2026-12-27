@@ -4,24 +4,30 @@
   let { width = 176, children }: { width?: number; children: Snippet } = $props();
   let tip: HTMLDivElement;
 
+  function place(bounds: DOMRect, x: number, y: number) {
+    const gap = 14;
+    const right = bounds.width - width;
+    const fitsRight = x + gap <= right;
+    const fitsLeft = x >= width + gap;
+    const left = fitsRight ? x + gap : fitsLeft ? x - width - gap : Math.min(x - width / 2, right);
+
+    // 窄图表左右都放不下时改用上下方，行数变化时由 CSS 按实际高度约束位置。
+    const top = fitsRight || fitsLeft ? y + "px - 50%"
+      : y < bounds.height / 2 ? (y + gap) + "px" : (y - gap) + "px - 100%";
+    tip.style.transform = `translate3d(${Math.max(0, left)}px, clamp(0px, ${top}, ${bounds.height}px - 100%), 0)`;
+  }
+
+  /** 键盘移动时提示框指向当前数据点，鼠标移动时继续跟随指针。 */
+  export function aim(fraction: number) {
+    const bounds = tip.parentElement!.getBoundingClientRect();
+    place(bounds, fraction * bounds.width, bounds.height / 2);
+  }
+
   onMount(() => {
     const plot = tip.parentElement!;
-    const gap = 14;
-
-    // 每次移动只更新提示框的位置。内容由图表在切换数据点时更新。
     function move(event: MouseEvent) {
       const bounds = plot.getBoundingClientRect();
-      const x = event.clientX - bounds.left;
-      const y = event.clientY - bounds.top;
-      const right = bounds.width - width;
-      const fitsRight = x + gap <= right;
-      const fitsLeft = x >= width + gap;
-      const left = fitsRight ? x + gap : fitsLeft ? x - width - gap : Math.min(x - width / 2, right);
-
-      // 窄图表左右都放不下时改用上下方，行数变化时由 CSS 按实际高度约束位置。
-      const top = fitsRight || fitsLeft ? y + "px - 50%"
-        : y < bounds.height / 2 ? (y + gap) + "px" : (y - gap) + "px - 100%";
-      tip.style.transform = `translate3d(${Math.max(0, left)}px, clamp(0px, ${top}, ${bounds.height}px - 100%), 0)`;
+      place(bounds, event.clientX - bounds.left, event.clientY - bounds.top);
     }
 
     plot.addEventListener("mouseenter", move);
