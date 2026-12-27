@@ -107,7 +107,7 @@
   const usePrevious = $derived(summary?.agent === "antigravity" && summary.throughput === 0);
   const speedValue = $derived(usePrevious ? summary?.last_speed
     : summary?.sessions || summary?.throughput ? summary.throughput : null);
-  const speedLabel = $derived(usePrevious && speedValue != null ? "上次速度" : "5 秒均速");
+  const speedLabel = $derived(usePrevious && speedValue != null ? "上次速度" : "输出速度");
   const speed = $derived(speedValue == null ? "—"
     : speedValue >= 1000 ? formatChineseNumber(Math.round(speedValue)) : speedValue.toFixed(1));
   const generation = $derived.by(() => {
@@ -487,7 +487,6 @@
   <button
     class="ball-handle"
     class:inPanel={expanded && !closing}
-    class:active={!sampleFailed && (summary?.sessions ?? 0) > 0}
     type="button"
     title={`${description}。单击${expanded ? "收起" : "展开"}，拖动可移位`}
     aria-label={`${description}，${expanded ? "收起" : "展开"}悬浮球`}
@@ -501,66 +500,66 @@
       if (event.detail === 0) void setExpanded(!expanded, "keyboard");
     }}
   >
-    <span class="ball-label">
-      {#if !sampleFailed}<img src={tideIcon} alt="Tide" draggable="false" />{/if}
-      {sampleFailed ? "重试中" : "今日"}
-    </span>
+    <img class="tide-mark" src={tideIcon} alt="" draggable="false" />
     <strong class:compact={today.length >= 5} class:long={today.length >= 6}>{today}</strong>
-    <span class="ball-unit" class:delta={!!delta} class:long={delta.length > 4}>
-      {#if delta}5秒 +{delta}{:else}Token{/if}
+    <span class="ball-unit" class:delta={!!delta}>
+      {sampleFailed ? "重试中" : delta ? "+" + delta : "今日用量"}
     </span>
   </button>
   <div class="glass-clip">
     <div bind:this={capsule} class="capsule" class:expanded class:closing>
       <div class="reveal">
         <div class="panel" inert={!expanded || closing}>
-          <button type="button" class="session"
-            onpointerdown={() => pressedTarget = sessionTarget}
-            onpointercancel={() => pressedTarget = undefined}
-            onclick={(event) => openDashboard(event.detail && pressedTarget ? pressedTarget : sessionTarget)}
-            aria-label={[source, model, generation, "缓存命中 " + percent(summary?.cache_hit_rate),
-              thirdLabel + " " + thirdValue, sessionAction].filter(Boolean).join("，")}
-            title={sessionHint}>
-            <span class="identity">
-              {#if summary?.agent}
-                <Mark id={summary.agent} name={source} />
-                <span class="agent">{source}</span>
-                {#if model !== "—"}<span class="model">{model}</span>{/if}
-              {:else}
-                <Icon name="agents" size={15} />
-                {sampleFailed ? "读取失败，正在重试" : summary ? "暂无活跃会话" : "正在读取用量"}
-              {/if}
-            </span>
-            <span class="metric">
-              <span>缓存</span><b>{percent(summary?.cache_hit_rate)}</b>
-              {#if summary?.cache_hit_rate != null}
-                <span class="track" aria-hidden="true"><i style:transform={"scaleX(" + Math.min(1, summary.cache_hit_rate) + ")"}></i></span>
-              {/if}
-            </span>
-            <span class="metric">
-              <span>{thirdLabel}</span><b>{thirdValue}</b>
-              {#if summary?.context_rate != null}
-                <span class="track" aria-hidden="true"><i style:transform={"scaleX(" + Math.min(1, summary.context_rate) + ")"}></i></span>
-              {/if}
-            </span>
-          </button>
-          <button type="button" class="speed" onclick={() => openDashboard({ view: "live" })}
-            title={speedHint}
-            aria-label={speedLabel + " " + (speedValue != null ? speed + " Token 每秒" : "暂无数据") + "，查看运行总览"}>
-            <span class="label"><Icon name="activity" size={12} />{speedLabel}</span>
-            <strong>{speed}{#if speedValue != null}<small>tok/s</small>{/if}</strong>
-            {#if generation}
-              <small>{generation}</small>
-            {:else}
-              <svg class="spark" viewBox="0 0 64 12" preserveAspectRatio="none" aria-hidden="true">
-                <path d="M1 10 H63" stroke="var(--subtle)" stroke-width="1.5" stroke-linecap="round" />
-                {#if sparkline}
-                  <path class="trace" d={sparkline.path} stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-                  <circle cx="62" cy={sparkline.lastY} r="1.8" fill="currentColor" />
+          <!-- 只保留滑动容器。收起时继续采样，跳过不可见的模型、计费和曲线绘制。 -->
+          {#if expanded}
+            <button type="button" class="session"
+              onpointerdown={() => pressedTarget = sessionTarget}
+              onpointercancel={() => pressedTarget = undefined}
+              onclick={(event) => openDashboard(event.detail && pressedTarget ? pressedTarget : sessionTarget)}
+              aria-label={[source, model, generation, "缓存命中 " + percent(summary?.cache_hit_rate),
+                thirdLabel + " " + thirdValue, sessionAction].filter(Boolean).join("，")}
+              title={sessionHint}>
+              <span class="identity">
+                {#if summary?.agent}
+                  <Mark id={summary.agent} name={source} />
+                  <span class="agent">{source}</span>
+                  {#if model !== "—"}<span class="model">{model}</span>{/if}
+                {:else}
+                  <Icon name="agents" size={15} />
+                  {sampleFailed ? "读取失败，正在重试" : summary ? "暂无活跃会话" : "正在读取用量"}
                 {/if}
-              </svg>
-            {/if}
-          </button>
+              </span>
+              <span class="metric">
+                <span>缓存</span><b>{percent(summary?.cache_hit_rate)}</b>
+                {#if summary?.cache_hit_rate != null}
+                  <span class="track" aria-hidden="true"><i style:transform={"scaleX(" + Math.min(1, summary.cache_hit_rate) + ")"}></i></span>
+                {/if}
+              </span>
+              <span class="metric">
+                <span>{thirdLabel}</span><b>{thirdValue}</b>
+                {#if summary?.context_rate != null}
+                  <span class="track" aria-hidden="true"><i style:transform={"scaleX(" + Math.min(1, summary.context_rate) + ")"}></i></span>
+                {/if}
+              </span>
+            </button>
+            <button type="button" class="speed" onclick={() => openDashboard({ view: "live" })}
+              title={speedHint}
+              aria-label={speedLabel + " " + (speedValue != null ? speed + " Token 每秒" : "暂无数据") + "，查看运行总览"}>
+              <span class="label"><Icon name="activity" size={12} />{speedLabel}</span>
+              <strong>{speed}{#if speedValue != null}<small>tok/s</small>{/if}</strong>
+              {#if generation}
+                <small>{generation}</small>
+              {:else}
+                <svg class="spark" viewBox="0 0 64 12" preserveAspectRatio="none" aria-hidden="true">
+                  <path d="M1 10 H63" stroke="var(--subtle)" stroke-width="1.5" stroke-linecap="round" />
+                  {#if sparkline}
+                    <path class="trace" d={sparkline.path} stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                    <circle cx="62" cy={sparkline.lastY} r="1.8" fill="currentColor" />
+                  {/if}
+                </svg>
+              {/if}
+            </button>
+          {/if}
         </div>
       </div>
     </div>
@@ -692,14 +691,11 @@
   }
   /* 动画结束后释放面板的蒙版和合成层，保留收起时圆面的命中区域。 */
   .capsule:not(.expanded) .reveal { visibility: hidden; mask-image: none; }
-  @media (prefers-reduced-motion: no-preference) {
-    .capsule.expanded, .capsule.expanded .panel { will-change: transform; }
-  }
   .panel { transform: translateX(var(--counter)); }
   .capsule.expanded, .capsule.expanded .panel { transition: transform var(--fold); }
   .capsule.expanded:not(.closing), .capsule.expanded:not(.closing) .panel {
     transition: transform 215ms var(--ease);
-    transform: translateX(0);
+    transform: none;
   }
 
   .dragging .capsule {
@@ -723,14 +719,15 @@
 
   .ball-handle {
     display: grid;
-    grid-template-rows: var(--rows);
+    grid-template-rows: 16px 20px 12px;
+    grid-template-columns: 100%;
     width: var(--size);
     align-content: center;
     place-items: center;
     height: 100%;
     border-radius: 50%;
     cursor: grab;
-    gap: 2px;
+    gap: 1px;
     touch-action: none;
     position: absolute;
     z-index: 1;
@@ -739,22 +736,18 @@
 
   /* 圆面只显示用量，缓存比例只出现在所属会话下方。 */
   .ball-handle.inPanel::before {
-    transform: scale(.925);
+    transform: scale(.96);
     transition-timing-function: var(--ease);
   }
 
-  /* 与桌面和托盘共用白底黑标，避免透过玻璃的底色改变品牌图标。 */
-  .ball-label img {
-    width: 13px;
-    height: 13px;
+  /* 标志独立居中，增量位数变化时不挤动标志和今日总量。 */
+  .tide-mark {
+    display: block;
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    background: #fff;
     pointer-events: none;
-    border-radius: 3px;
-    background: white;
-  }
-  .ball-handle.active .ball-label { color: var(--text); }
-
-  .failed .ball-label {
-    color: var(--error);
   }
 
   .ball-handle:hover::before {
@@ -778,33 +771,21 @@
     inset: calc(var(--rim) + 1px);
     border-radius: inherit;
     background: var(--hover);
-    box-shadow: inset 0 0 0 1px var(--subtle), 0 1px 4px #1427400a;
+    box-shadow: inset 0 0 0 .75px var(--subtle), 0 1px 3px #1427400a;
     transition: transform var(--fold), background-color 120ms ease;
     z-index: -1;
   }
 
-  .ball-label, .ball-unit {
-    color: var(--muted);
-    font-size: 9.5px;
-    font-weight: 500;
-    line-height: 11px;
-    white-space: nowrap;
-  }
-
-  .ball-unit.delta { color: var(--signal); font-size: 9px; letter-spacing: -.15px; font-weight: 600; }
-
-  .ball-label {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    font-weight: 550;
-  }
-
   .ball-unit {
-    font-size: 9.5px;
-    letter-spacing: .1px;
+    font-size: 9px;
+    line-height: 12px;
+    color: var(--muted);
+    font-weight: 500;
+    white-space: nowrap;
     transition: color 120ms ease;
   }
+  .ball-unit.delta { color: var(--signal); font-size: 10px; font-weight: 600; }
+  .failed .ball-unit { color: var(--error); }
 
   strong {
     font-size: 15px;
@@ -815,7 +796,6 @@
     white-space: nowrap;
   }
 
-  .ball-unit.long { font-size: 8.5px; }
   .ball-handle strong { line-height: 20px; font-size: 15px; font-weight: 650; }
   .ball-handle strong.compact { font-size: 13.5px; }
   .ball-handle strong.long { font-size: 12.5px; }

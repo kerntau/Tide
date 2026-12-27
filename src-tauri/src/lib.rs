@@ -41,7 +41,7 @@ fn show_main_window(app: tauri::AppHandle, target: Option<InspectTarget>) -> Res
     Ok(())
 }
 
-/// 后台页仍要接收托盘事件，只降低内存目标，恢复时立即恢复正常缓存策略。
+/// 隐藏主窗口时停止 WebView2 绘制，保留托盘事件。悬浮球独立切换内存目标，始终可见。
 #[cfg(windows)]
 fn set_idle_memory(window: &tauri::WebviewWindow, idle: bool) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -50,8 +50,15 @@ fn set_idle_memory(window: &tauri::WebviewWindow, idle: bool) {
     };
     use windows_core::Interface;
 
+    let desktop = window.label() == "main";
     if let Err(error) = window.with_webview(move |view| {
         // COM 对象只在 WebView 所在的主线程使用，旧运行时没有此接口则沿用系统默认策略。
+        // 只隐藏宿主窗口不能保证 WebView2 释放合成资源。这里不挂起脚本，托盘仍可切换悬浮球。
+        if desktop {
+            if let Err(error) = unsafe { view.controller().SetIsVisible(!idle) } {
+                tracing::warn!(%error, "无法同步主窗口绘制状态");
+            }
+        }
         let level = if idle {
             COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
         } else {
@@ -74,6 +81,9 @@ fn set_idle_memory(window: &tauri::WebviewWindow, idle: bool) {
 fn publish_visibility(window: &(impl Emitter<tauri::Wry> + Manager<tauri::Wry>), visible: bool) {
     #[cfg(windows)]
     if let Some(main) = window.get_webview_window("main") {
+        main.state::<AppState>()
+            .main_hidden
+            .store(!visible, std::sync::atomic::Ordering::Relaxed);
         set_idle_memory(&main, !visible);
     }
     let event = if visible { "shown" } else { "hidden" };
@@ -267,6 +277,17 @@ pub fn run() {
                 }
                 WindowEvent::Resized(_) if window.is_minimized().unwrap_or(false) => {
                     publish_visibility(window, false);
+                }
+                // 任务栏恢复或系统重新排列窗口时，尺寸事件可能先于焦点事件，甚至没有焦点事件。
+                #[cfg(windows)]
+                WindowEvent::Resized(_)
+                    if window
+                        .state::<AppState>()
+                        .main_hidden
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                        && window.is_visible().unwrap_or(false) =>
+                {
+                    publish_visibility(window, true);
                 }
                 WindowEvent::Focused(true) => publish_visibility(window, true),
                 _ => {}

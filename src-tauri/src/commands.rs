@@ -11,6 +11,8 @@ use tokio::sync::RwLock;
 pub(crate) struct AppState {
     monitor: Arc<Mutex<Monitor>>,
     float_ball_state: RwLock<float_ball::FloatBallState>,
+    #[cfg(windows)]
+    pub(crate) main_hidden: std::sync::atomic::AtomicBool,
 }
 
 impl AppState {

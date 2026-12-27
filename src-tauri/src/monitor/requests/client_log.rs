@@ -43,14 +43,15 @@ impl History {
         let mut query = conn.prepare(QUERY).map_err(explain)?;
         let mut cursor = 0;
         while cursor < self.pending_codex.len() {
-            let row = &mut self.rows[self.pending_codex[cursor]];
+            let (index, turn) = &self.pending_codex[cursor];
+            let row = &mut self.rows[*index];
             let before = (
                 row.status,
                 row.first_ms,
                 row.sent.is_some(),
                 row.protocol.is_some(),
             );
-            row.read_client_log(&mut query).map_err(explain)?;
+            row.read_client_log(&mut query, turn).map_err(explain)?;
             if before
                 != (
                     row.status,
@@ -74,8 +75,12 @@ impl History {
 }
 
 impl Request {
-    fn read_client_log(&mut self, query: &mut rusqlite::Statement<'_>) -> rusqlite::Result<()> {
-        let mut events = query.query(params![self.session, self.time_ms, self.end, self.turn])?;
+    fn read_client_log(
+        &mut self,
+        query: &mut rusqlite::Statement<'_>,
+        turn: &str,
+    ) -> rusqlite::Result<()> {
+        let mut events = query.query(params![self.session, self.time_ms, self.end, turn])?;
         let mut http = None;
         let mut first = None;
         while let Some(event) = events.next()? {

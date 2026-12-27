@@ -484,10 +484,14 @@ mod tests {
             recorded_at: at,
             time_ms: at * 1000 - 2000,
             end: Some(at * 1000),
-            agent: agent.into(),
-            session: "same-id".into(),
-            model: "one".into(),
-            provider: Some(if index % 2 == 1 { "a" } else { "b" }.into()),
+            source: super::super::RequestSource {
+                agent: agent.into(),
+                session: "same-id".into(),
+                model: "one".into(),
+                provider: Some(if index % 2 == 1 { "a" } else { "b" }.into()),
+                ..Default::default()
+            }
+            .into(),
             status: (index == 8).then_some(429),
             duration_ms: Some(if index == 8 { SLOW_MS } else { 2_000 }),
             usage: Usage {
