@@ -40,6 +40,7 @@
   let interval = $state<RequestWindow | null>(null);
   const intervalLabel = $derived.by(() => {
     if (!interval) return "";
+    if (interval.label) return interval.label;
     const span = interval.until - interval.since;
     const start = fmtTime(interval.since);
     if (span === 60 && interval.since % 60 === 0) return start.slice(0, 5) + " 计入";

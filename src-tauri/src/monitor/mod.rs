@@ -26,7 +26,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use sysinfo::System;
-use time::{OffsetDateTime, UtcOffset};
 
 pub use files::Roots;
 pub use parsers::AgentKind;
@@ -1635,25 +1634,16 @@ fn minute_key(ts: i64) -> i64 {
     ts - ts.rem_euclid(60)
 }
 
-fn local_date(ts: i64) -> time::Date {
-    let instant = OffsetDateTime::from_unix_timestamp(ts).unwrap_or(OffsetDateTime::UNIX_EPOCH);
-    instant
-        .to_offset(UtcOffset::local_offset_at(instant).unwrap_or(UtcOffset::UTC))
-        .date()
+fn local_date(ts: i64) -> chrono::NaiveDate {
+    chrono::DateTime::from_timestamp(ts, 0)
+        .unwrap_or(chrono::DateTime::UNIX_EPOCH)
+        .with_timezone(&chrono::Local)
+        .date_naive()
 }
 
-/// 本地时区当天 0 点（Unix 秒）；拿不到本地偏移时退回 UTC。
+/// 按该日期午夜的实际偏移取整，避免换季日与看板相差一小时。
 fn local_day_start(now: i64) -> i64 {
-    let offset = UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC);
-    let Ok(datetime) = OffsetDateTime::from_unix_timestamp(now) else {
-        return now - now.rem_euclid(86_400);
-    };
-    let local = datetime.to_offset(offset);
-    local
-        .date()
-        .midnight()
-        .assume_offset(offset)
-        .unix_timestamp()
+    crate::commands::period::local_midnight(local_date(now)).timestamp()
 }
 
 #[cfg(test)]
@@ -1786,6 +1776,7 @@ mod tests {
             "day",
             period(),
             false,
+            true,
         );
         assert_eq!(chart.total_tokens, snapshot.totals.today.total_tokens());
         assert_eq!(chart.cache_read_tokens, snapshot.totals.today.cache_read);
@@ -1795,6 +1786,26 @@ mod tests {
         );
         assert_eq!(chart.session_count, 3);
         assert_eq!(chart.project_stats.unwrap().len(), 3);
+        assert!(chart.project_available);
+        assert_eq!(chart.agent_chart_buckets.len(), chart.chart_buckets.len());
+        for (agents, models) in chart.agent_chart_buckets.iter().zip(&chart.chart_buckets) {
+            assert_eq!(agents.sort_key, models.sort_key);
+            assert_eq!(agents.total, models.total);
+            assert_eq!(
+                agents.segments.iter().map(|r| r.tokens).sum::<u64>(),
+                models.segments.iter().map(|r| r.tokens).sum::<u64>()
+            );
+        }
+        let compact = crate::usage::parser::aggregate_period(
+            monitor.records(),
+            "all",
+            "day",
+            period(),
+            false,
+            false,
+        );
+        assert!(compact.project_available && compact.project_stats.is_none());
+        assert_eq!(chart.total_tokens, compact.total_tokens);
         assert!(chart.has_earlier_data);
         let filtered = crate::usage::parser::aggregate_period(
             monitor.records(),
@@ -1802,9 +1813,11 @@ mod tests {
             "day",
             period(),
             false,
+            true,
         );
         assert_eq!(filtered.total_tokens, 1100);
         assert_eq!(filtered.session_count, 1);
+        assert!(filtered.agent_chart_buckets.is_empty());
 
         assert_eq!(snapshot.totals.running_agents, 3);
         assert_eq!(snapshot.totals.sessions, 3);
@@ -1908,6 +1921,7 @@ mod tests {
             "day",
             period(),
             false,
+            true,
         );
         assert_eq!(chart.total_tokens, scoped.totals.today.total_tokens());
         let history = monitor.history(0, scoped.history_count);
@@ -1996,6 +2010,7 @@ mod tests {
                 )
                 .unwrap(),
                 split,
+                true,
             )
         };
         let all = chart(false);

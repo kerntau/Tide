@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tr } from "../i18n/index.js";
+  import Mark from "../monitor/Mark.svelte";
   import { agentName, fmtInt, fmtCost } from "../monitor/types";
   import { modelName, priceBand, priceIssue } from "../monitor/requestLog";
   import { tick } from "svelte";
@@ -23,6 +24,8 @@
 
   interface Props {
     models: ModelSummary[];
+    byAgent?: boolean;
+    openGroup?: (row: ModelSummary) => void;
     modelHints?: Record<string, string>;
     highlightedKey?: string;
     totalTokens?: number;
@@ -36,7 +39,7 @@
     openSession?: (id: string, agent: string) => void;
   }
   let openModel = $state("");
-  let { models, modelHints, highlightedKey = $bindable(""), totalTokens, onAccordionToggle, subagentStats, projectStats, projectBuckets, deviceBreakdown, onDeviceSelect, onShowAllDevices, openSession }: Props = $props();
+  let { models, byAgent = false, openGroup, modelHints, highlightedKey = $bindable(""), totalTokens, onAccordionToggle, subagentStats, projectStats, projectBuckets, deviceBreakdown, onDeviceSelect, onShowAllDevices, openSession }: Props = $props();
 
   let byTokens = $derived($chartMetric === "tokens");
   let subagentTotalTokens = $derived(
@@ -320,7 +323,7 @@
   {#if rows.length > 0}
     <section class="models">
       <div class="bd-sep">
-        <div class="column-name">{rows.some((row) => row.provider) ? "模型 / 供应商" : $tr.breakdown.models}<span>{rows.length}</span></div>
+        <div class="column-name">{byAgent ? "Agent" : rows.some((row) => row.provider) ? "模型 / 供应商" : $tr.breakdown.models}<span>{rows.length}</span></div>
         <span class="column-title">费用</span>
         <span class="model-tokens">Token</span>
         <span class="model-ratio">{byTokens ? "用量占比" : "费用占比"}</span>
@@ -328,20 +331,24 @@
       {#each rows as row (row.model_key)}
         {@const percent = sharePercent(byTokens ? row.tokens : row.cost, modelsTotal)}
         {@const tokenText = row.tokens.toLocaleString("zh-CN")}
-        {@const active = openModel === row.model_key}
+        {@const active = !byAgent && openModel === row.model_key}
         {@const rawName = row.model_key.split("\x1f", 1)[0]}
-        <button class="model-row" class:by-tokens={byTokens} style:--series={modelColor(row.model_key)}
+        <button class="model-row" class:by-tokens={byTokens} data-agent={byAgent ? row.model_key : undefined}
+          style:--series={byAgent ? "var(--agent-color, var(--tide))" : modelColor(row.model_key)}
           type="button" class:focused={highlightedKey === row.model_key}
-          aria-expanded={active} aria-label={[row.display_name, row.provider, "计费明细"].filter(Boolean).join(" · ")}
-          onclick={() => openModel = active ? "" : row.model_key}
+          aria-expanded={byAgent ? undefined : active}
+          aria-label={[row.display_name, row.provider, byAgent ? "查看时段请求" : "计费明细"].filter(Boolean).join(" · ")}
+          onclick={() => { if (byAgent) openGroup?.(row); else openModel = active ? "" : row.model_key; }}
           onmouseenter={() => { if (percent) highlightedKey = row.model_key; }}
           onmouseleave={() => { highlightedKey = ""; }}>
-          <span class="model-bar" class:active></span>
+          {#if byAgent}
+            <Mark id={row.model_key} name={row.display_name} />
+          {:else}<span class="model-bar" class:active></span>{/if}
           <span class="model-name" title={[row.display_name, row.provider, shareLabel(percent)].filter(Boolean).join(" · ")}>
             {row.display_name}
             {#if row.provider}<small>{row.provider}</small>{/if}
           </span>
-          <span class="model-cost" title="点击查看计费档位和单价">{row.pricing_available === false && !row.cost ? "未计价" : formatModelCost(row.cost, row.pricing_available, row.model_key, $tr)}</span>
+          <span class="model-cost" title={row.pricing_available === false ? "有未计价的用量，金额仅包含已知官方单价的部分" : byAgent ? "点击查看此来源的时段请求" : "点击查看计费档位和单价"}>{row.pricing_available === false && !row.cost ? "未计价" : formatModelCost(row.cost, row.pricing_available, row.model_key, $tr)}</span>
           <span class="model-tokens" title={tokenText + " Token"}>
             {formatTokens(row.tokens)}
           </span>
@@ -354,7 +361,9 @@
         </button>
         {#if active}
           <div class="model-rates sub-group">
-            <div class="sku">{rawName}{#if row.provider} · {row.provider}{/if}</div>
+            <div class="sku">{rawName}{#if row.provider} · {row.provider}{/if}
+              {#if openGroup}<button class="requests-link" onclick={() => openGroup?.(row)}>查看请求 →</button>{/if}
+            </div>
             {#each row.rates ?? [] as band}
               {@const rate = band.rate}
               <div class="band">
@@ -719,4 +728,9 @@
   .model-tokens {
     min-width: 56px; text-align: right;
   }
+  .model-row[data-agent] :global(.mark), .model-row[data-agent] :global(svg) { width: 15px; height: 15px; }
+  .model-row[data-agent] :global(.mark) { margin-left: -3px; }
+  .model-row[data-agent] .model-name { padding-left: 4px; }
+  .requests-link { color: var(--tide); border: 0; background: none; padding: 0; cursor: var(--cursor-action); font: inherit; margin-left: 6px; }
+  .requests-link:hover { text-decoration: underline; }
 </style>

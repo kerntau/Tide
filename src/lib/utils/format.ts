@@ -90,7 +90,7 @@ export function formatModelCost(
   // The generic Cursor label reports only its known amount.
   if (modelKey === "default" && value > 0) return formatCost(value);
   // A merged model can have both priced usage and an unpriced speed variant.
-  if (pricingAvailable === false) return value > 0 ? `${formatCost(value)} + N/A` : "N/A";
+  if (pricingAvailable === false) return value > 0 ? t.common.partialCost(formatCost(value)) : t.common.unpriced;
   if (value === 0) return t.common.free;
   return formatCost(value);
 }

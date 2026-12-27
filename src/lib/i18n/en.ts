@@ -18,6 +18,8 @@ export const en = {
     copy: "Copy",
     copied: "Copied",
     free: "Free",
+    unpriced: "N/A",
+    partialCost: (known) => known + " + N/A",
   },
 
   time: {

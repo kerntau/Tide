@@ -70,6 +70,7 @@ pub(crate) async fn desktop_usage(
     period: String,
     offset: i32,
     split_providers: Option<bool>,
+    include_projects: Option<bool>,
 ) -> Result<UsagePayload, String> {
     if provider != "all" && !AgentKind::ALL.iter().any(|kind| kind.id() == provider) {
         return Err("未知的 Agent".into());
@@ -88,6 +89,7 @@ pub(crate) async fn desktop_usage(
                 &period,
                 bounds,
                 split_providers.unwrap_or_default(),
+                include_projects.unwrap_or_default(),
             ))
         })
         .await

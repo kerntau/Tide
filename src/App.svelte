@@ -18,7 +18,7 @@
   import { settings } from "./lib/stores/settings";
   import { setCurrency, setRates } from "./lib/utils/format";
   import { formatChineseNumber } from "./lib/monitor/requestLog";
-  import { AGENT_NAMES, CNY_RATE, fmtInt, fmtTime, totalTokens, type Currency, type Snapshot } from "./lib/monitor/types";
+  import { AGENT_NAMES, CNY_RATE, fmtInt, fmtTime, totalTokens, type Currency, type Snapshot, type RequestWindow } from "./lib/monitor/types";
 
   const pages = [
     { id: "dashboard", title: "用量看板", icon: "home" },
@@ -122,6 +122,12 @@
     visitedMonitor = true;
     await tick();
     monitor?.openSession(id, agent);
+  }
+
+  async function openWindow(scope: RequestWindow) {
+    visitedMonitor = true;
+    await tick();
+    monitor?.openWindow(scope);
   }
 
   function chooseSource(provider: string) {
@@ -432,7 +438,7 @@
     {#if snapshot}
       {#key selected}
         {#if page === "dashboard"}
-          <UsageDashboard {snapshot} {currency} {splitProviders} {openSession} custom={selected !== null}
+          <UsageDashboard {snapshot} {currency} {splitProviders} {openSession} custom={selected !== null} {openWindow}
             onReady={launching ? () => { launching = false; } : undefined} />
         {/if}
         {#if visitedMonitor}

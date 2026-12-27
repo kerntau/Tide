@@ -37,10 +37,12 @@
     legend?: Snippet;
     dataKey: string;
     deviceBuckets?: ChartBucket[] | null;
+    agentBuckets?: ChartBucket[];
+    projectAvailable?: boolean;
     /** Null hides the "by project" option. */
     projectBuckets?: ChartBucket[] | null;
   }
-  let { buckets, dataKey, deviceBuckets, projectBuckets, desktop = false, legend, highlightedKey = $bindable("") }: Props = $props();
+  let { buckets, dataKey, deviceBuckets, agentBuckets, projectBuckets, projectAvailable, desktop = false, legend, highlightedKey = $bindable("") }: Props = $props();
 
   // Project segments share the device palette; "No project" stays gray.
   // (A fixed color: SVG fill attributes do not resolve CSS variables.)
@@ -48,18 +50,28 @@
     return key === "project:none" ? "#9a9a9a" : deviceColor(key);
   }
 
+  // 由采集器注册的来源标识与速览、运行总览和热力图复用同一组颜色。
+  function sourceColor(id: string) {
+    return "var(--tide-agent-" + id + ", var(--tide))";
+  }
+  let canGroupProjects = $derived(projectAvailable ?? !!projectBuckets);
+
   // Color function based on segment mode.
   let segmentColorFn = $derived(
     $chartSegmentMode === "device" && deviceBuckets
       ? deviceColor
-      : $chartSegmentMode === "project" && projectBuckets
+      : $chartSegmentMode === "agent" && agentBuckets
+        ? sourceColor
+        : $chartSegmentMode === "project" && projectBuckets
         ? projectColor
         : modelColor
   );
 
   // Auto-reset to "model" when the selected split's buckets disappear.
   $effect(() => {
-    if ((!deviceBuckets && $chartSegmentMode === "device") || (!projectBuckets && $chartSegmentMode === "project")) {
+    if ((!deviceBuckets && $chartSegmentMode === "device") ||
+        (!agentBuckets?.length && $chartSegmentMode === "agent") ||
+        (!canGroupProjects && $chartSegmentMode === "project")) {
       chartSegmentMode.set("model");
     }
   });
@@ -73,7 +85,9 @@
   let segmentNoun = $derived(
     $chartSegmentMode === "device" && deviceBuckets
       ? $tr.chart.nounDevice
-      : $chartSegmentMode === "project" && projectBuckets
+      : $chartSegmentMode === "agent" && agentBuckets
+        ? "Agent"
+        : $chartSegmentMode === "project" && projectBuckets
         ? $tr.chart.nounProject
         : $tr.chart.nounModel
   );
@@ -81,6 +95,7 @@
   // 项目聚合只返回有用量的时间桶，沿用模型横轴，保留没有活动的时段。
   let activeBuckets = $derived.by(() => {
     if ($chartSegmentMode === "device" && deviceBuckets) return deviceBuckets;
+    if ($chartSegmentMode === "agent" && agentBuckets?.length) return agentBuckets;
     if ($chartSegmentMode !== "project" || !projectBuckets) return buckets;
     if (!desktop) return projectBuckets;
     const byTime = new Map(projectBuckets.map((bucket) => [bucket.sort_key, bucket]));
@@ -634,13 +649,17 @@
         <button type="button" class:on={!byTokens} aria-pressed={!byTokens} title={$tr.chart.showCost} onclick={() => chartMetric.set("cost")}>{desktop ? "费用" : currencySymbol()}</button>
         <button type="button" class:on={byTokens} aria-pressed={byTokens} title={$tr.chart.showTokens} onclick={() => chartMetric.set("tokens")}>{desktop ? "Token" : "T"}</button>
       </div>
-      {#if deviceBuckets || projectBuckets}
+      {#if deviceBuckets || canGroupProjects || agentBuckets?.length}
         <div class="mode-toggle seg-toggle">
           <button type="button" class:on={$chartSegmentMode === "model"} aria-pressed={$chartSegmentMode === "model"} title={$tr.chart.byModel} onclick={() => chartSegmentMode.set("model")}>{desktop ? $tr.breakdown.models : "M"}</button>
           {#if deviceBuckets}
             <button type="button" class:on={$chartSegmentMode === "device"} title={$tr.chart.byDevice} onclick={() => chartSegmentMode.set("device")}>D</button>
           {/if}
-          {#if projectBuckets}
+          {#if agentBuckets?.length}
+            <button type="button" class:on={$chartSegmentMode === "agent"} aria-pressed={$chartSegmentMode === "agent"}
+              title="按应用来源分组" onclick={() => chartSegmentMode.set("agent")}>来源</button>
+          {/if}
+          {#if canGroupProjects}
             <button type="button" class:on={$chartSegmentMode === "project"} aria-pressed={$chartSegmentMode === "project"} title={$tr.chart.byProject} onclick={() => chartSegmentMode.set("project")}>{desktop ? $tr.breakdown.projects : "P"}</button>
           {/if}
         </div>
@@ -705,7 +724,7 @@
           <div class="detail-row">
             <span class="detail-dot" style="background:{segmentColorFn(seg.model_key)}"></span>
             <span class="detail-name">{segDisplayName(seg.model_key, seg.model)}</span>
-            <span class="detail-cost">{byTokens ? formatTokens(seg.tokens) : (desktop && seg.tokens > 0 && !seg.cost) ? "未计价" : formatModelCost(seg.cost, seg.pricing_available, seg.model_key, $tr)}</span>
+            <span class="detail-cost">{byTokens ? formatTokens(seg.tokens) : formatModelCost(seg.cost, seg.pricing_available, seg.model_key, $tr)}</span>
           </div>
         {/each}
         {#if extra.length}
@@ -815,7 +834,7 @@
               {#if sharedLegend}
                 {@const item = focus ?? arcs[0]}
                 <div class="pie-caption" title={item.name}>
-                  <span>{focus ? ($chartSegmentMode === "project" ? "当前项目" : "当前模型") : byTokens ? "用量最高" : "费用最高"}</span>
+                  <span>{focus ? ($chartSegmentMode === "project" ? "当前项目" : $chartSegmentMode === "agent" ? "当前来源" : "当前模型") : byTokens ? "用量最高" : "费用最高"}</span>
                   <i style:background={segmentColorFn(item.key)}></i>
                   <b>{item.name}</b>
                   {#if compactPie || !focus}<strong>{shareLabel(item.pct * 100)}</strong>{/if}

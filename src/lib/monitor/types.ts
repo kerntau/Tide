@@ -61,6 +61,7 @@ export const activityLabels = {
 
 /** 时间区间以本地日志的计入时间为准，起始秒包含在内，截止秒不包含。 */
 export type RequestWindow = {
+  label?: string;
   since: number;
   until: number;
   agent: string;

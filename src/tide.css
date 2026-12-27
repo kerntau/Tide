@@ -19,18 +19,35 @@
 }
 
 /* Agent 标识、实时曲线、分时柱和单来源热力图使用同一组明暗主题色。 */
-[data-agent="claude-code"] { --agent-color: light-dark(#bf591f, #f7a265); }
-[data-agent="claude-desktop"] { --agent-color: light-dark(#c84f4a, #fc8f81); }
-[data-agent="codex"] { --agent-color: light-dark(#247ab8, #66b9f0); }
-[data-agent="antigravity"] { --agent-color: light-dark(#008378, #4ed0b8); }
-[data-agent="minimax"] { --agent-color: light-dark(#cc3966, #ff7fa4); }
-[data-agent="dsh"] { --agent-color: light-dark(#465bd4, #92a1ff); }
-[data-agent="pi"] { --agent-color: light-dark(#a46a09, #e7b763); }
-[data-agent="pi-desktop"] { --agent-color: light-dark(#167893, #72cce3); }
-[data-agent="cursor"] { --agent-color: light-dark(#607182, #a6b9ce); }
-[data-agent="gemini"] { --agent-color: light-dark(#316dd5, #84b0ff); }
-[data-agent="kimi"] { --agent-color: light-dark(#a34496, #ec95df); }
-[data-agent="copilot"] { --agent-color: light-dark(#51566c, #bdc5e4); }
-[data-agent="qoder-cn"] { --agent-color: light-dark(#36853b, #84cd79); }
-[data-agent="t3"] { --agent-color: light-dark(#ac4881, #ed90ba); }
-[data-agent="mimocode"] { --agent-color: light-dark(#b95118, #ffa575); }
+:root {
+  --tide-agent-claude-code: light-dark(#bf591f, #f7a265);
+  --tide-agent-claude-desktop: light-dark(#c84f4a, #fc8f81);
+  --tide-agent-codex: light-dark(#247ab8, #66b9f0);
+  --tide-agent-antigravity: light-dark(#008378, #4ed0b8);
+  --tide-agent-minimax: light-dark(#cc3966, #ff7fa4);
+  --tide-agent-dsh: light-dark(#465bd4, #92a1ff);
+  --tide-agent-pi: light-dark(#a46a09, #e7b763);
+  --tide-agent-pi-desktop: light-dark(#167893, #72cce3);
+  --tide-agent-cursor: light-dark(#607182, #a6b9ce);
+  --tide-agent-gemini: light-dark(#316dd5, #84b0ff);
+  --tide-agent-kimi: light-dark(#a34496, #ec95df);
+  --tide-agent-copilot: light-dark(#51566c, #bdc5e4);
+  --tide-agent-qoder-cn: light-dark(#36853b, #84cd79);
+  --tide-agent-t3: light-dark(#ac4881, #ed90ba);
+  --tide-agent-mimocode: light-dark(#b95118, #ffa575);
+}
+[data-agent="claude-code"] { --agent-color: var(--tide-agent-claude-code); }
+[data-agent="claude-desktop"] { --agent-color: var(--tide-agent-claude-desktop); }
+[data-agent="codex"] { --agent-color: var(--tide-agent-codex); }
+[data-agent="antigravity"] { --agent-color: var(--tide-agent-antigravity); }
+[data-agent="minimax"] { --agent-color: var(--tide-agent-minimax); }
+[data-agent="dsh"] { --agent-color: var(--tide-agent-dsh); }
+[data-agent="pi"] { --agent-color: var(--tide-agent-pi); }
+[data-agent="pi-desktop"] { --agent-color: var(--tide-agent-pi-desktop); }
+[data-agent="cursor"] { --agent-color: var(--tide-agent-cursor); }
+[data-agent="gemini"] { --agent-color: var(--tide-agent-gemini); }
+[data-agent="kimi"] { --agent-color: var(--tide-agent-kimi); }
+[data-agent="copilot"] { --agent-color: var(--tide-agent-copilot); }
+[data-agent="qoder-cn"] { --agent-color: var(--tide-agent-qoder-cn); }
+[data-agent="t3"] { --agent-color: var(--tide-agent-t3); }
+[data-agent="mimocode"] { --agent-color: var(--tide-agent-mimocode); }

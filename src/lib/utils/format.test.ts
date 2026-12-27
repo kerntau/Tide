@@ -112,7 +112,10 @@ describe("formatModelCost", () => {
   it("returns Free when model pricing is known and the cost is zero", () => {
     expect(formatModelCost(0, true)).toBe("Free");
     expect(formatModelCost(0, undefined)).toBe("Free");
-    expect(formatModelCost(0, true, undefined, getMessages("zh-Hans"))).toBe("免费");
+    const zh = getMessages("zh-Hans");
+    expect(formatModelCost(0, true, undefined, zh)).toBe("免费");
+    expect(formatModelCost(0, false, undefined, zh)).toBe("未计价");
+    expect(formatModelCost(1.23, false, undefined, zh)).toBe("≥$1.23");
   });
 
   it("keeps normal cost formatting for non-zero costs when pricing is available or unspecified", () => {

@@ -25,6 +25,9 @@ export interface UsagePayload {
   cache_write_1h_tokens: number;
   web_search_requests: number;
   chart_buckets: ChartBucket[];
+  agent_chart_buckets?: ChartBucket[];
+  project_available?: boolean;
+  request_window?: [number, number] | null;
   model_breakdown: ModelSummary[];
   active_block: ActiveBlock | null;
   five_hour_cost: number;

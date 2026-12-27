@@ -4,8 +4,8 @@
   import { onDestroy, untrack } from "svelte";
   import { tr } from "../i18n/index.js";
   import { fmtCompact, fmtInt, fmtPercent } from "../monitor/types";
-  import type { Snapshot, Currency } from "../monitor/types";
-  import type { UsagePayload, UsagePeriod } from "../types/index.js";
+  import type { Snapshot, Currency, RequestWindow } from "../monitor/types";
+  import type { UsagePayload, UsagePeriod, ModelSummary } from "../types/index.js";
   import { formatPeriodLabel } from "../utils/format.js";
   import Breakdown from "./Breakdown.svelte";
   import Chart from "./Chart.svelte";
@@ -13,12 +13,13 @@
   import MetricsRow from "./MetricsRow.svelte";
   import TimeTabs from "./TimeTabs.svelte";
 
-  let { snapshot, currency, custom, splitProviders, openSession, onReady }: {
+  let { snapshot, currency, custom, splitProviders, openSession, openWindow, onReady }: {
     snapshot: Snapshot;
     currency: Currency;
     splitProviders: boolean;
     custom: boolean;
     openSession: (id: string, agent: string) => void;
+    openWindow: (scope: RequestWindow) => void;
     onReady?: () => void;
   } = $props();
 
@@ -29,7 +30,8 @@
   let brand = $derived($activeProvider.startsWith("claude-") ? "claude" : $activeProvider);
   let error = $state("");
   let rangeKey = $derived([$activeProvider, $activePeriod, $activeOffset].join(":"));
-  let selection = $derived([rangeKey, splitProviders].join(":"));
+  let includeProjects = $derived($chartSegmentMode === "project");
+  let selection = $derived([rangeKey, splitProviders, includeProjects].join(":"));
   let result = $state.raw<{ key: string; range: string; data: UsagePayload } | null>(null);
   // 仅切换分组时保留当前图表，收到新数据后一次替换，避免看板闪空。
   let data = $derived(result?.range === rangeKey && !error ? result.data : null);
@@ -45,9 +47,39 @@
   let highlightedKey = $state("");
   let reportHeight = $state(0);
   // 仅在表格和四行构成都能完整显示时并排布局，展开项目会话不改变图表位置。
-  let byProject = $derived($chartSegmentMode === "project");
-  let rowCount = $derived((byProject ? data?.project_stats : data?.model_breakdown)?.length ?? 0);
-  let rowHeight = $derived(!byProject && splitProviders ? 54 : 44);
+  let byProject = $derived(includeProjects && !!data?.project_chart_buckets);
+  let byAgent = $derived($chartSegmentMode === "agent" && !!data?.agent_chart_buckets?.length);
+  let summaries = $derived.by(() => {
+    if (!data || byProject) return [];
+    if (!byAgent) return data.model_breakdown;
+    const groups = new Map<string, ModelSummary>();
+    for (const bucket of data.agent_chart_buckets ?? []) {
+      for (const segment of bucket.segments) {
+        const id = segment.model_key;
+        const row = groups.get(id) ?? {
+          model_key: id, display_name: segment.model, tokens: 0, cost: 0, pricing_available: true, change_stats: null,
+        };
+        row.cost += segment.cost;
+        row.tokens += segment.tokens;
+        if (segment.pricing_available === false) row.pricing_available = false;
+        groups.set(id, row);
+      }
+    }
+    return [...groups.values()];
+  });
+  let rowCount = $derived(byProject ? data?.project_stats?.length ?? 0 : summaries.length);
+  let rowHeight = $derived(!byAgent && !byProject && splitProviders ? 54 : 44);
+
+  function openGroup(row: ModelSummary) {
+    if (!data?.request_window) return;
+    const [since, until] = data.request_window;
+    const agent = byAgent ? row.model_key : $activeProvider === "all" ? "" : $activeProvider;
+    const raw = row.model_key.split("\x1f")[0];
+    openWindow({
+      since, until, agent, label: "看板所选时段",
+      model: byAgent ? "" : row.provider ? raw + " · " + row.provider : raw,
+    });
+  }
   let docked = $derived(rowCount > 0 && reportHeight >= 318 + rowHeight * rowCount);
   let queued = false;
   let stopped = false;
@@ -82,6 +114,7 @@
       try {
         const payload = await invoke<UsagePayload>("desktop_usage", {
           provider: $activeProvider,
+          includeProjects,
           splitProviders,
           period: $activePeriod,
           offset: $activeOffset,
@@ -155,12 +188,15 @@
               buckets={data.chart_buckets}
               dataKey={result?.key ?? selection}
               projectBuckets={data.project_chart_buckets}
+              projectAvailable={data.project_available}
+              agentBuckets={data.agent_chart_buckets}
             >
               {#snippet legend()}
                 <div class="legend" class:docked>
                   <Breakdown
                     bind:highlightedKey
-                    models={byProject ? [] : data.model_breakdown}
+                    models={summaries}
+                    {byAgent} {openGroup}
                     modelHints={snapshot.model_hints}
                     totalTokens={data.total_tokens}
                     {openSession}

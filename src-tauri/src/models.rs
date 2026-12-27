@@ -30,6 +30,15 @@ pub struct UsagePayload {
     pub cache_write_1h_tokens: u64,
     pub web_search_requests: u64,
     pub chart_buckets: Vec<ChartBucket>,
+    /// 仅汇总视图中有多种来源时返回，按时间键与模型图对齐。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agent_chart_buckets: Vec<ChartBucket>,
+    /// 本周期是否有项目归属，只有切到项目视图时才解析详细路径。
+    #[serde(default)]
+    pub project_available: bool,
+    /// 和图表一致的请求计入范围，结束秒不包含在内。
+    #[serde(default)]
+    pub request_window: Option<(i64, i64)>,
     pub model_breakdown: Vec<ModelSummary>,
     /// 5h period only — burn rate and projection for the official window
     pub active_block: Option<ActiveBlock>,
@@ -106,6 +115,9 @@ impl Default for UsagePayload {
             cache_write_1h_tokens: 0,
             web_search_requests: 0,
             chart_buckets: Vec::new(),
+            agent_chart_buckets: Vec::new(),
+            project_available: false,
+            request_window: None,
             model_breakdown: Vec::new(),
             active_block: None,
             five_hour_cost: 0.0,

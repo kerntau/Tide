@@ -26,7 +26,8 @@ pub(crate) fn first_of_next_month(year: i32, month: u32) -> Option<NaiveDate> {
     }
 }
 
-fn local_midnight(date: NaiveDate) -> DateTime<Local> {
+/// 与本地统计使用相同的午夜边界，处理夏令时切换。
+pub(crate) fn local_midnight(date: NaiveDate) -> DateTime<Local> {
     let naive = date.and_hms_opt(0, 0, 0).unwrap_or_default();
     match Local.from_local_datetime(&naive) {
         chrono::LocalResult::Single(dt) | chrono::LocalResult::Ambiguous(dt, _) => dt,
@@ -91,6 +92,14 @@ impl PeriodBounds {
         }
     }
 
+    /// 日志只有整秒精度，左闭右开的两端都需要向上取整。
+    pub(crate) fn request_window(&self) -> (i64, i64) {
+        let ceil =
+            |ts: DateTime<Local>| ts.timestamp() + i64::from(ts.timestamp_subsec_nanos() > 0);
+        (ceil(self.range_start), ceil(self.range_end))
+    }
+
+    #[cfg(test)]
     pub fn contains_timestamp(&self, ts: DateTime<Local>) -> bool {
         ts >= self.range_start && ts < self.range_end
     }

@@ -178,11 +178,17 @@ pub(crate) fn aggregate_period<'a>(
     period: &str,
     bounds: PeriodBounds,
     split_providers: bool,
+    include_projects: bool,
 ) -> UsagePayload {
     use super::device_aggregation::{bucket_key_for_local, BucketKeys};
     let start = bounds.range_start;
     let end = bounds.range_end;
+    let (since, until) = bounds.request_window();
     let mut has_earlier_data = false;
+    let mut project_available = false;
+    let mut sources = std::collections::BTreeSet::new();
+    let mut by_agent = BTreeMap::<String, Bucket>::new();
+    let need_local_time = include_projects || matches!(period, "5h" | "day");
     let mut sessions = HashMap::new();
     let mut projects = HashMap::new();
     let mut models = HashMap::new();
@@ -202,31 +208,27 @@ pub(crate) fn aggregate_period<'a>(
         if row.usage.messages == 0 || (provider != "all" && provider != row.agent) {
             continue;
         }
-        if row.recorded_at < start.timestamp() {
+        if row.recorded_at < since {
             has_earlier_data = true;
             continue;
         }
-        let Some(ts) = DateTime::from_timestamp(row.recorded_at, 0) else {
-            continue;
-        };
-        let timestamp = ts.with_timezone(&Local);
-        if !bounds.contains_timestamp(timestamp) {
+        if row.recorded_at >= until {
             continue;
         }
-        let session_key = sessions
+        let timestamp = if need_local_time {
+            let Some(ts) = DateTime::from_timestamp(row.recorded_at, 0) else {
+                continue;
+            };
+            Some(ts.with_timezone(&Local))
+        } else {
+            None
+        };
+        project_available |= row.project.is_some();
+        let session = sessions
             .entry((&row.agent, &row.session))
-            .or_insert_with(|| Arc::<str>::from(format!("{}:{}", row.agent, row.session)));
-        let session_meta = row.project.as_deref().map(|name| {
-            projects
-                .entry(name)
-                .or_insert_with(|| {
-                    Arc::new(SessionMeta {
-                        cwd: Some(name.to_owned()),
-                        title: None,
-                    })
-                })
-                .clone()
-        });
+            .or_insert_with(|| {
+                include_projects.then(|| Arc::<str>::from(format!("{}:{}", row.agent, row.session)))
+            });
         let source = group_provider(row.provider.as_deref(), split_providers);
         let (model, key, label) = models
             .entry((row.model.as_str(), source))
@@ -248,7 +250,33 @@ pub(crate) fn aggregate_period<'a>(
             provider: source.map(str::to_owned),
             ..Default::default()
         };
-        let time = keys.get(&timestamp, period);
+        // 日历日已在请求入库时计算。长周期看板无需为每一行重新调用系统时区接口。
+        let time = match timestamp {
+            Some(local) => keys.get(&local, period),
+            None if period == "year" => row.day.get(..7).unwrap_or(&row.day),
+            None => row.day.as_str(),
+        };
+        let cost = row.usage.cost.unwrap_or_default();
+        if provider == "all" {
+            sources.insert(row.agent.as_str());
+            let agent_bucket = by_agent.entry(time.to_owned()).or_default();
+            agent_bucket.total += cost;
+            agent_bucket
+                .rows
+                .entry(row.agent.clone())
+                .or_insert_with(|| {
+                    let name = crate::monitor::AgentKind::ALL
+                        .iter()
+                        .find(|kind| kind.id() == row.agent)
+                        .map(|kind| kind.name())
+                        .unwrap_or(&row.agent);
+                    SegmentAgg {
+                        name: name.to_owned(),
+                        ..Default::default()
+                    }
+                })
+                .add(row);
+        }
         let bucket = buckets.entry(time.to_owned()).or_default();
         bucket
             .rows
@@ -259,7 +287,6 @@ pub(crate) fn aggregate_period<'a>(
             .entry(key.clone())
             .or_insert_with(new_segment)
             .add_model(row);
-        let cost = row.usage.cost.unwrap_or_default();
         // 每次按相同顺序相加，切换分组时连浮点尾差也不会改变总额。
         bucket.total += cost;
         total_cost += cost;
@@ -273,6 +300,20 @@ pub(crate) fn aggregate_period<'a>(
         let short_write = row.usage.cache_write.saturating_sub(row.long_write);
         cache_write_5m_tokens += short_write;
         cache_write_1h_tokens += row.long_write;
+        let (Some(timestamp), Some(session_key)) = (timestamp, session.as_ref()) else {
+            continue;
+        };
+        let session_meta = row.project.as_deref().map(|name| {
+            projects
+                .entry(name)
+                .or_insert_with(|| {
+                    Arc::new(SessionMeta {
+                        cwd: Some(name.to_owned()),
+                        title: None,
+                    })
+                })
+                .clone()
+        });
         entries.push(ParsedEntry {
             timestamp,
             model: model.clone(),
@@ -311,6 +352,19 @@ pub(crate) fn aggregate_period<'a>(
         }
     }
 
+    let agent_chart_buckets = if sources.len() > 1 {
+        buckets
+            .keys()
+            .map(|key| {
+                by_agent
+                    .remove(key)
+                    .unwrap_or_default()
+                    .into_chart(key.clone(), period)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let chart_buckets = buckets
         .into_iter()
         .map(|(key, bucket)| bucket.into_chart(key, period))
@@ -367,6 +421,9 @@ pub(crate) fn aggregate_period<'a>(
         cache_write_5m_tokens,
         cache_write_1h_tokens,
         chart_buckets,
+        agent_chart_buckets,
+        request_window: Some((since, until)),
+        project_available,
         model_breakdown,
         active_block,
         five_hour_cost: if period == "5h" { total_cost } else { 0.0 },

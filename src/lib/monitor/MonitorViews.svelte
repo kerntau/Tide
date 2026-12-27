@@ -52,7 +52,8 @@
     navigate("requests");
   }
 
-  function openWindow(scope: RequestWindow) {
+  /** 将看板或实时图表选中的精确时段传给请求明细。 */
+  export function openWindow(scope: RequestWindow) {
     requestLog.filterWindow(scope);
     navigate("requests");
   }

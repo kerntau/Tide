@@ -75,6 +75,8 @@ export const zhHans = {
     copy: "复制",
     copied: "已复制",
     free: "免费",
+    unpriced: "未计价",
+    partialCost: (known) => "≥" + known,
   },
 
   time: {

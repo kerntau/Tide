@@ -33,6 +33,8 @@ export interface Messages {
     copied: string;
     /** Cost of a model that is priced at zero. */
     free: string;
+    unpriced: string;
+    partialCost: (known: string) => string;
   };
 
   /** Relative time ("5m ago"). Built from these words, not Intl, so output does not depend on the engine's ICU data. */
