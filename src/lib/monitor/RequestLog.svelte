@@ -205,11 +205,15 @@
   }
 
   /** 从快捷操作打开全局搜索或最近的异常事件。 */
-  export function inspect(kind = "") {
+  export function inspect(kind = "", term = "") {
     resetFilters();
     range = kind ? "3600" : "all";
     issue = kind;
-    if (!kind) void tick().then(() => searchInput.focus());
+    filter = search = term;
+    if (!kind) void tick().then(() => {
+      searchInput.focus();
+      searchInput.select();
+    });
   }
 
   /** 按历史分析使用的模型和供应商维度打开明细。 */

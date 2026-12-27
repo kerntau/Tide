@@ -265,10 +265,7 @@ export function fmtCost(cost: number | null, currency: Currency): string {
 }
 
 /** 将 0 至 1 的比例换算为百分比。 */
-export function fmtPercent(rate: number | null): string {
-  if (rate == null) return "—";
-  return `${(rate * 100).toFixed(1)}%`;
-}
+export { formatRatio as fmtPercent } from "../utils/tokenCount.js";
 
 /** 以采样时间为基准展示距离上次活动的时长。 */
 export function fmtAgo(ts: number, now: number): string {

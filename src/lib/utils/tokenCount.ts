@@ -16,3 +16,12 @@ export function formatChineseNumber(value: number, { decimals = 1 } = {}): strin
 export function formatTokens(count: number): string {
   return formatChineseNumber(count, { decimals: 2 });
 }
+
+/** 不把非零占比舍入成零，也不把部分命中标成全中。 */
+export function formatRatio(rate: number | null | undefined, digits: 1 | 2 = 1): string {
+  if (rate == null || !Number.isFinite(rate)) return "—";
+  const percent = (rate * 100).toFixed(digits);
+  if (rate > 0 && Number(percent) === 0) return digits === 1 ? "<0.1%" : "<0.01%";
+  if (rate < 1 && Number(percent) === 100) return digits === 1 ? ">99.9%" : ">99.99%";
+  return percent + "%";
+}

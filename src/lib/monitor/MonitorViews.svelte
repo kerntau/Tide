@@ -59,8 +59,8 @@
   }
 
   /** 快捷操作可直接定位异常或等待搜索输入。 */
-  export function inspectRequests(issue = "") {
-    requestLog.inspect(issue);
+  export function inspectRequests(issue = "", term = "") {
+    requestLog.inspect(issue, term);
     navigate("requests");
   }
 

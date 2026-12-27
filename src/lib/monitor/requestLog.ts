@@ -1,4 +1,5 @@
 // 由 CC Switch 的 requestLogColumns.ts 适配。列顺序、固定列与个人偏好共用一个定义。
+import { formatRatio } from "../utils/tokenCount.js";
 import { type RequestRow, type Usage, activityLabels, totalTokens, fmtInt } from "./types";
 
 export const REQUEST_LOG_COLUMNS = [
@@ -98,10 +99,7 @@ export function hitRatio(usage: Pick<Usage, "input" | "cache_read" | "cache_writ
 
 /** 百分比保留两位小数，部分命中时避免舍入为全命中。 */
 export function hitRate(usage: Pick<Usage, "input" | "cache_read" | "cache_write">) {
-  const ratio = hitRatio(usage);
-  if (ratio == null) return "—";
-  const percent = ratio * 100;
-  return (percent < 100 ? Math.min(99.99, percent) : 100).toFixed(2) + "%";
+  return formatRatio(hitRatio(usage), 2);
 }
 
 /** 优先使用采样器归一化的计费型号，原始请求和响应名称仍可在详情查看。 */

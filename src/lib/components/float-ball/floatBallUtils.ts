@@ -9,9 +9,7 @@ export const EXPAND_MARGIN_CSS_PX = 8;
 // ── Formatting helpers ─────────────────────────────────────────────────
 
 /** 本地采样的比率取值为 0 到 1，缺失值与已测得的零区分显示。 */
-export function percent(value: number | null | undefined): string {
-  return value == null ? "—" : `${(value * 100).toFixed(1)}%`;
-}
+export { formatRatio as percent } from "../../utils/tokenCount.js";
 
 // ── Expand direction resolution ────────────────────────────────────────
 

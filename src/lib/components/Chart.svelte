@@ -1579,7 +1579,7 @@
   }
   @container (max-width: 760px) {
     .ch.desktop, .ch.desktop:has(> .pie-mode) {
-      grid-template: "toolbar" auto "chart" 230px "axis" auto "details" minmax(185px, 1fr) / minmax(0, 1fr);
+      grid-template: "toolbar" auto "chart" clamp(130px, 35vh - 82px, 250px) "axis" auto "details" minmax(108px, 1fr) / minmax(0, 1fr);
     }
     .details { border-left: 0; border-top: 1px solid var(--border); }
   }

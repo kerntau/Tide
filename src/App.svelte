@@ -6,6 +6,7 @@
   import { isMacOS } from "./lib/utils/platform";
   import icon from "./lib/assets/app-icon.png";
   import AgentManager from "./lib/components/AgentManager.svelte";
+  import CommandPalette, { type TideAction } from "./lib/components/CommandPalette.svelte";
   import CloseDialog from "./lib/components/CloseDialog.svelte";
   import UpdateDialog from "./lib/components/UpdateDialog.svelte";
   import UsageDashboard from "./lib/components/UsageDashboard.svelte";
@@ -45,6 +46,7 @@
   let navIndex = $derived(pages.findIndex((item) => item.id === page));
   const selectionKey = "desktop-agent-selection";
   let manager: ReturnType<typeof AgentManager>;
+  let palette: ReturnType<typeof CommandPalette>;
   let closeDialog: ReturnType<typeof CloseDialog>;
   let updates: ReturnType<typeof UpdateDialog>;
   let selected = $state.raw<string[] | null>(loadSelection());
@@ -127,9 +129,67 @@
     navigate("dashboard");
   }
 
+  async function inspectRequests(issue = "", term = "") {
+    visitedMonitor = true;
+    await tick();
+    monitor?.inspectRequests(issue, term);
+  }
+
+  function openCommands() {
+    if (!snapshot || launching) return;
+    const actions: TideAction[] = [
+      { title: "搜索全部请求", group: "常用操作", icon: "search", terms: "历史 日志 模型 查找 find logs",
+        shortcut: shortcutKey + "F", run: () => void inspectRequests() },
+      { title: "排查异常请求", group: "常用操作", icon: "activity", detail: "近 1 小时",
+        terms: "失败 报错 限流 超时 错误 断开 error", run: () => void inspectRequests("failed") },
+      { title: "查看慢请求", group: "常用操作", icon: "clock", detail: "近 1 小时 · 耗时 ≥ 30 秒",
+        terms: "延迟 慢速 latency", run: () => void inspectRequests("slow") },
+    ];
+    pages.forEach((tab, index) => actions.push({
+      title: tab.title, group: "页面", icon: tab.icon, terms: tab.id,
+      shortcut: shortcutKey + (index + 1), run: () => navigate(tab.id),
+    }));
+    for (const session of snapshot.active_sessions) {
+      if (!session.has_requests) continue;
+      actions.push({
+        title: session.project || AGENT_NAMES[session.agent] || session.agent,
+        group: "追溯活跃会话", agent: session.agent, terms: session.id + " " + (AGENT_NAMES[session.agent] ?? ""),
+        detail: [session.model, session.id.slice(0, 8)].filter(Boolean).join(" · "),
+        run: () => void openSession(session.id, session.agent),
+      });
+    }
+    for (const source of sourceOptions) {
+      actions.push({
+        title: source.label, group: "查看用量", icon: "models", agent: source.value === "all" ? undefined : source.value,
+        detail: source.running ? "运行中" : "", run: () => chooseSource(source.value),
+      });
+    }
+    actions.push(
+      { title: "管理 Agent", group: "显示与偏好", icon: "filters", terms: "选择来源 设置", run: () => manager.open() },
+      { title: splitProviders ? "合并同名模型" : "按供应商区分模型", group: "显示与偏好", icon: "models", run: toggleGrouping },
+      { title: ball ? "隐藏悬浮球" : "显示悬浮球", group: "显示与偏好", icon: "activity", run: () => void toggleBall(!ball) },
+      { title: themeLabel, group: "显示与偏好", icon: theme === "dark" ? "sun" : "moon", terms: "外观 主题", run: toggleTheme },
+      { title: currency === "CNY" ? "费用显示为美元" : "费用显示为人民币", group: "显示与偏好",
+        icon: "coins", terms: "币种 CNY USD", run: () => switchCurrency(currency === "CNY" ? "USD" : "CNY") },
+      { title: "检查更新", group: "显示与偏好", icon: "tray", run: () => void updates.open() },
+    );
+    palette.open(actions);
+  }
+
+  function toggleTheme() {
+    theme = theme === "dark" ? "light" : "dark";
+  }
+
   function handleShortcut(event: KeyboardEvent) {
     if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey) return;
-    if (!(isMacOS() ? event.metaKey : event.ctrlKey) || document.querySelector("dialog[open]")) return;
+    if (!(isMacOS() ? event.metaKey : event.ctrlKey) || document.querySelector("dialog[open]") || launching) return;
+    const key = event.key.toLowerCase();
+    if (key === "k" || key === "f") {
+      event.preventDefault();
+      if (key === "k") openCommands();
+      else void inspectRequests();
+      return;
+    }
     const tab = pages[Number(event.key) - 1];
     if (!tab) return;
     event.preventDefault();
@@ -271,6 +331,7 @@
 
 <CloseDialog bind:this={closeDialog} {ball} />
 <UpdateDialog bind:this={updates} />
+<CommandPalette bind:this={palette} search={(term) => void inspectRequests("", term)} />
 
 {#if launching}
   <LaunchScreen />
@@ -282,6 +343,10 @@
       <div class="brand">
         <img src={icon} alt="" />Tide
       </div>
+      <button class="command-trigger" title="搜索页面、Agent、会话或请求" aria-haspopup="dialog"
+        aria-keyshortcuts={isMacOS() ? "Meta+k" : "Control+k"} disabled={!sample} onclick={openCommands}>
+        <Icon name="search" size={15} />快捷操作<kbd>{isMacOS() ? "⌘ K" : "Ctrl K"}</kbd>
+      </button>
       <nav aria-label="监控页面" style:--index={navIndex}>
         {#each pages as tab, index}
           <button
@@ -293,7 +358,7 @@
           >
             <Icon name={tab.icon} size={16} />{tab.title}
             {#if tab.id === "agents" && snapshot?.active_sessions.length}
-              <span class="nav-count">{snapshot.active_sessions.length}</span>
+              <span class="nav-count" title={snapshot.active_sessions.length + " 个活跃会话"}>{snapshot.active_sessions.length}</span>
             {/if}
           </button>
         {/each}
@@ -301,7 +366,13 @@
       {#if snapshot}
         {@const runningCount = sourceOptions.filter((source) => source.running).length}
         <div class="source-nav">
-          <h2>我的 Agent{#if runningCount}<span>{runningCount} 个运行中</span>{/if}</h2>
+          <h2>我的 Agent
+            {#if runningCount}<span>活跃 {runningCount}</span>{/if}
+            <button class="configure" class:filtered={selected !== null}
+              aria-label="管理 Agent" aria-haspopup="dialog"
+              title={selected ? "管理 Agent · 已选 " + selected.length + " 个" : "管理所有页面和悬浮球展示的 Agent"}
+              onclick={() => manager.open()}><Icon name="filters" size={14} /></button>
+          </h2>
           <Toggle
             active={$activeProvider}
             options={sourceOptions}
@@ -327,21 +398,15 @@
           title={splitProviders ? "已按供应商区分，点击合并同名模型" : "按供应商区分同名模型，不影响费用和用量"}
           onclick={toggleGrouping}>
           <Icon name={splitProviders ? "check" : "models"} size={15} />
-          <span>区分供应商</span>
+          <span>{splitProviders ? "已区分供应商" : "区分供应商"}</span>
         </button>
       {/if}
-      <button class="manage" class:filtered={selected !== null} disabled={!sample}
-        aria-label="管理 Agent" aria-haspopup="dialog" title="选择所有页面和悬浮球展示的 Agent"
-        onclick={() => manager.open()}>
-        <Icon name="filters" size={16} />
-        <span>{selected ? "已选 " + selected.length + " 个 Agent" : "管理 Agent"}</span>
-      </button>
       <div class="currencies" role="group" aria-label="费用币种" title={"参考汇率 1 USD = " + CNY_RATE + " CNY"}>
         {#each currencies as unit}
           <button aria-pressed={currency === unit} onclick={() => switchCurrency(unit)}>{unit}</button>
         {/each}
       </div>
-      <button class="theme" onclick={() => theme = theme === "dark" ? "light" : "dark"}
+      <button class="theme" onclick={toggleTheme}
         title={themeLabel} aria-label={themeLabel}>
         <Icon name={theme === "dark" ? "sun" : "moon"} size={16} />
       </button>
@@ -387,7 +452,7 @@
 
   <footer>
     {#if snapshot}
-      <span class="sample" class:failed={sampleError} title="每秒读取本地会话">
+      <span class="sample" class:failed={sampleError} title="仅从本机原生会话读取，显示最近一次采样时间">
         <i></i>{sampleError ? "采样中断" : "本地采样"}<time>{fmtTime(snapshot.now)}</time>
       </span>
       <button title="查看 Agent 速览" onclick={() => navigate("agents")}>
@@ -441,14 +506,14 @@
 
 <style>
   .desktop {
-    --gutter: clamp(12px, 1.15vw, 20px);
+    --gutter: clamp(12px, 1.3vw, 22px);
     --highlight: var(--tide);
     --status-h: 30px;
     --switch-w: 28px;
     --switch-h: 17px;
     display: grid;
-    grid-template-columns: clamp(174px, 14vw, 204px) minmax(0, 1fr);
-    grid-template-rows: 52px minmax(0, 1fr) var(--status-h);
+    grid-template-columns: clamp(178px, 14vw, 204px) minmax(0, 1fr);
+    grid-template-rows: 50px minmax(0, 1fr) var(--status-h);
     grid-template-areas: "rail toolbar" "rail content" "rail status";
     height: 100%;
     font: 400 13px/1.4 var(--font-ui);
@@ -466,9 +531,9 @@
     white-space: nowrap;
   }
   .brand {
-    gap: 6px;
+    gap: 8px;
     color: var(--t1);
-    font: italic 700 21px/1 var(--font-ui);
+    font: italic 700 20px/1 var(--font-ui);
     letter-spacing: -.8px;
   }
   .tools .manage {
@@ -476,10 +541,9 @@
     height: 28px;
     font-weight: 500;
     font-size: 12px;
-    border: 1px solid var(--border);
-    box-shadow: 0 1px 2px #0c203008;
+    border: 1px solid transparent;
   }
-  .manage.filtered {
+  .filtered {
     color: var(--highlight);
     border-color: color-mix(in srgb, currentColor 25%, transparent);
     background: color-mix(in srgb, currentColor 8%, transparent);
@@ -499,7 +563,7 @@
   }
   button:hover { background: var(--surface-hover); color: var(--t1); }
   button:active { background: var(--surface-press); }
-  .tools > button:active, footer button:active { transform: scale(.97); }
+  .tools > button:active, footer button:active { transform: translateY(1px); }
   .theme :global(svg) { transition: transform var(--t-normal) var(--ease-out); }
   .theme:hover :global(svg) { transform: rotate(-14deg); }
   .currencies {
@@ -629,19 +693,44 @@
     grid-area: rail;
     display: flex;
     flex-direction: column;
-    background: var(--surface);
+    background: var(--tide-rail);
     padding: 0 10px;
+    min-height: 0;
     min-width: 0;
     border-right: 1px solid var(--border);
   }
-  .brand { padding-inline: 6px 0; min-height: 52px; }
+  .brand { padding-inline: 8px 0; min-height: 50px; }
+  .command-trigger {
+    justify-content: flex-start;
+    margin: 4px 0 5px;
+    height: 30px;
+    min-height: 30px;
+    font-size: 12px;
+    color: var(--t2);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding-inline: 10px 7px;
+    box-shadow: 0 1px 2px #0c203007;
+  }
+  .command-trigger kbd {
+    margin-left: auto;
+    font: 500 10.5px/17px var(--font-ui);
+    color: var(--t3);
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--tide-well);
+  }
+  .command-trigger:hover { color: var(--t1); border-color: color-mix(in srgb, var(--t2) 32%, transparent); }
+  .configure { width: 23px; height: 23px; flex: none; border-radius: 5px; }
+  .configure:not(.filtered) { color: var(--t2); }
+  .configure:hover { color: var(--tide); background: var(--tide-soft); }
   nav {
     display: grid;
     align-items: center;
     position: relative;
     isolation: isolate;
-    --row: 34px;
-    --space: 3px;
+    --row: 33px;
+    --space: 2px;
     grid-template-columns: 1fr;
     gap: var(--space);
     padding: 8px 0 14px;
@@ -662,20 +751,24 @@
   nav button {
     font-weight: 500;
     min-width: 0;
+    color: var(--t2);
     width: 100%;
     height: var(--row);
     padding-inline: 10px;
     gap: 10px;
     justify-content: flex-start;
   }
+  nav button:not(.active):hover { color: var(--t1); }
   nav button.active { color: var(--tide); font-weight: 600; background: transparent; }
   .nav-count {
     margin-left: auto;
     min-width: 18px;
     padding: 0 4px;
-    font-size: 11px;
+    font-size: 10.5px;
+    font-weight: 500;
     line-height: 18px;
-    background: var(--surface-2);
+    color: var(--t3);
+    background: color-mix(in srgb, var(--t1) 5%, transparent);
     border-radius: 5px;
   }
   .source-nav { display: flex; flex-direction: column; min-height: 0; padding-bottom: 8px; }
@@ -686,9 +779,13 @@
     font-size: 12px;
     font-weight: 600;
     color: var(--t2);
-    margin: 16px 10px 7px;
+    margin: 12px 2px 5px 10px;
+    gap: 5px;
   }
-  h2 span { color: var(--t3); font-size: 11px; font-weight: 400; }
+  h2 span { color: var(--t3); font-size: 10.5px; margin-left: auto; font-weight: 400; }
+  @media (max-width: 1000px) {
+    nav button { padding-inline: 8px; gap: 8px; }
+  }
   @media (max-width: 1100px) {
     .tools { gap: 6px; }
     .ball { gap: 6px; padding-left: 8px; }
@@ -706,9 +803,10 @@
     .importing { margin: 0; }
   }
   @media (max-height: 700px) {
-    nav { --row: 31px; --space: 2px; padding-bottom: 10px; }
+    nav { --row: 30px; --space: 1px; padding-bottom: 9px; }
     .brand { min-height: 46px; }
-    h2 { margin-block: 10px 6px; }
+    .command-trigger { margin-block: 1px 4px; }
+    h2 { margin-block: 8px 4px; }
     .desktop { grid-template-rows: 46px minmax(0, 1fr) var(--status-h); --status-h: 28px; }
   }
 </style>

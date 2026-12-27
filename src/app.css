@@ -39,7 +39,7 @@
 
 :root[data-theme] {
   --font-ui: var(--tide-font);
-  --bg: light-dark(#f5f7fa, #11141a);
+  --bg: var(--tide-canvas);
   --surface: var(--tide-panel);
   --surface-2: var(--tide-well);
   --surface-hover: color-mix(in srgb, var(--t1) 5%, transparent);
@@ -53,7 +53,7 @@
   --switch-knob: var(--tide-on);
   --ch-plus: var(--tide);
   --focus-ring: 2px solid var(--tide);
-  --tabbar-radius: 7px;
+  --tabbar-radius: var(--tide-control);
   --tabbar-thumb-radius: 5px;
   --seg-radius: 7px;
   --seg-btn-radius: 6px;

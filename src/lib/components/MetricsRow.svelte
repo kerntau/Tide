@@ -179,8 +179,8 @@
       <div class="m-l"><span class="symbol"><Icon name="chat" size={14} /></span>会话数</div>
       {#if showDetails}
         <div class="m-d">
-          <span>每会话平均</span>
-          <span class="m-d-end"><b>{data.session_count ? shortCount(data.total_tokens / data.session_count) : "—"}</b> Token</span>
+          <span><span class="session-label">每会话</span>平均</span>
+          <span class="m-d-end avg"><b>{data.session_count ? shortCount(data.total_tokens / data.session_count) : "—"}</b> Token</span>
         </div>
       {/if}
     </div>
@@ -250,7 +250,17 @@
     .met-top .m-d-i { flex: 1; }
     .met-top .m-v { font-size: 20px; }
   }
-  @container (max-width: 730px) {
+  @container (min-width: 600px) and (max-width: 800px) {
+    .met-top { padding-block: 9px; }
+    .met-top .m { padding-inline: 10px; gap: 4px; }
+    .met-top .m-v { font-size: 18px; }
+    .met-top .m-l { font-size: 12px; }
+    .met-top .m-d, .met-top .m-d b { font-size: 11px; }
+    .met-top .session-label, .met-top .m-d-end:not(.avg) { display: none; }
+    .met-top .m-d-end.avg { margin-left: 2px; }
+    .met-top .m-d-i { flex: initial; }
+  }
+  @container (max-width: 599px) {
     .met-top { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 14px; }
     .met-top .m:nth-child(3) { border-left: none; }
   }

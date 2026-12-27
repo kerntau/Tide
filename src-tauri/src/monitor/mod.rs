@@ -1586,7 +1586,9 @@ impl Monitor {
             } else {
                 Vec::new()
             },
-            model_hints: if self.backfill_finished && (need_history || view == "requests") {
+            model_hints: if self.backfill_finished
+                && (need_history || matches!(view, "requests" | "dashboard"))
+            {
                 self.requests.model_hints()
             } else {
                 HashMap::new()

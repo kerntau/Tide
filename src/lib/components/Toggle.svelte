@@ -149,11 +149,11 @@
     .vertical .tabbar > button { padding-inline: 6px; gap: 7px; font-size: 12px; }
   }
   @media (max-height: 700px) {
-    .vertical .tabbar > button { height: 30px; }
+    .vertical .tabbar > button { height: 28px; }
   }
   .vertical .source-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .vertical .tabbar > button.on {
-    background: color-mix(in srgb, var(--tide) 6%, var(--surface));
+    background: color-mix(in srgb, var(--tide) 7%, var(--tide-rail));
     font-weight: 550;
   }
   .vertical .count {

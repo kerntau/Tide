@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { displayModel, providerName, modelGroup, modelRoute, requestTotals, feeLines, priceBand, priceRule } from "./requestLog";
-import type { RequestRow } from "./types";
+import { hitRate, displayModel, providerName, modelGroup, modelRoute, requestTotals, feeLines, priceBand, priceRule } from "./requestLog";
+import { fmtPercent, type RequestRow } from "./types";
 
 function response(provider: string | null, cost: number | null): RequestRow {
   return {
@@ -72,4 +72,14 @@ describe("请求明细的模型分组", () => {
     ]);
     expect(modelRoute({ ...row, actual: "alias" })).toEqual([{ label: "模型", model: "alias" }]);
   });
+});
+
+it("命中按输入总量加权，区分未采样、近似边界与完全命中", () => {
+  expect(hitRate({ input: 25, cache_read: 50, cache_write: 5 })).toBe("62.50%");
+  expect(hitRate({ input: 0, cache_read: 0, cache_write: 0 })).toBe("—");
+  expect(hitRate({ input: 1, cache_read: 50000, cache_write: 0 })).toBe(">99.99%");
+  expect(fmtPercent(0.9999)).toBe(">99.9%");
+  expect(fmtPercent(0.0001)).toBe("<0.1%");
+  expect(fmtPercent(1)).toBe("100.0%");
+  expect(fmtPercent(0)).toBe("0.0%");
 });

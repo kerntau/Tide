@@ -3,7 +3,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { onDestroy, untrack } from "svelte";
   import { tr } from "../i18n/index.js";
-  import { fmtCompact, fmtInt } from "../monitor/types";
+  import { fmtCompact, fmtInt, fmtPercent } from "../monitor/types";
   import type { Snapshot, Currency } from "../monitor/types";
   import type { UsagePayload, UsagePeriod } from "../types/index.js";
   import { formatPeriodLabel } from "../utils/format.js";
@@ -111,11 +111,10 @@
       </div>
       <dl>
         {#each distribution as item}
-          {@const percent = item.value / sum * 100}
           <div style:--color={item.color} style:--fraction={item.value / sum}>
             <dt><i></i>{item.label}</dt>
             <dd title={fmtInt(item.value) + " Token"}>{fmtCompact(item.value)}</dd>
-            <dd>{percent > 0 && percent < 0.1 ? "<0.1" : percent.toFixed(1)}%</dd>
+            <dd>{fmtPercent(item.value / sum)}</dd>
           </div>
         {/each}
       </dl>
@@ -354,7 +353,17 @@
   @media (max-height: 730px) {
     .composition { padding-block: 8px; gap: 6px 12px; }
   }
-  @container (max-width: 680px) {
+  @container (min-width: 600px) and (max-width: 760px) {
+    .legend:not(.docked) :global(.model-row) { min-height: 35px; padding-block: 6px; }
+    .composition { padding: 8px 12px; gap: 4px 12px; }
+    .composition h2 { font-size: 12px; }
+    .composition dl { font-size: 11px; }
+    .composition:not(.docked) dl div { padding-inline: 8px; column-gap: 3px; }
+    .composition:not(.docked) dl div:first-child { padding-left: 0; }
+    .composition:not(.docked) dl div:last-child { padding-right: 0; }
+    .composition:not(.docked) dd:last-child { min-width: auto; }
+  }
+  @container (max-width: 599px) {
     dl { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 8px; }
     dl div:nth-child(odd) { border: 0; padding-left: 0; }
     dl div:nth-child(even) { padding-right: 0; }
