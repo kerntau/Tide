@@ -3,7 +3,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { onDestroy, untrack } from "svelte";
   import { tr } from "../i18n/index.js";
-  import { fmtInt } from "../monitor/types";
+  import { fmtCompact, fmtInt } from "../monitor/types";
   import type { Snapshot, Currency } from "../monitor/types";
   import type { UsagePayload, UsagePeriod } from "../types/index.js";
   import { formatPeriodLabel } from "../utils/format.js";
@@ -114,7 +114,7 @@
           {@const percent = item.value / sum * 100}
           <div style:--color={item.color} style:--fraction={item.value / sum}>
             <dt><i></i>{item.label}</dt>
-            <dd>{fmtInt(item.value)}</dd>
+            <dd title={fmtInt(item.value) + " Token"}>{fmtCompact(item.value)}</dd>
             <dd>{percent > 0 && percent < 0.1 ? "<0.1" : percent.toFixed(1)}%</dd>
           </div>
         {/each}
@@ -315,6 +315,16 @@
     background: var(--color);
     transform-origin: left;
     transform: scaleX(var(--fraction));
+  }
+  @container share-details (min-width: 856px) {
+    .legend.docked {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) clamp(268px, 30%, 396px);
+      height: 100%;
+    }
+    .legend.docked :global(.bd) { min-width: 0; overflow: auto; scrollbar-width: thin; }
+    .legend.docked :global(.model-row) { min-height: clamp(46px, 7vh, 64px); }
+    .composition.docked { border-top: 0; border-left: 1px solid var(--border); }
   }
   .empty {
     background: var(--surface);

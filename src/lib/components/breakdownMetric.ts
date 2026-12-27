@@ -10,6 +10,14 @@ export function sharePercent(value: number, total: number): number | null {
   return total > 0 ? (value / total) * 100 : null;
 }
 
+/** 圆环和表格保留微小占比，避免把有其他来源的用量标为全占。 */
+export function shareLabel(percent: number | null): string {
+  if (percent == null) return "—";
+  if (percent > 0 && percent < 0.1) return "<0.1%";
+  if (percent > 99.9 && percent < 100) return ">99.9%";
+  return Number(percent.toFixed(1)) + "%";
+}
+
 /**
  * Share shown on an Agents outer row. Cost mode uses Rust's `pct_of_total_cost`
  * (denominator = `payload.total_cost`); token mode mirrors that with

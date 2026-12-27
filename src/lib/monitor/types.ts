@@ -216,13 +216,7 @@ export function totalTokens(usage: Usage): number {
   return usage.input + usage.output + usage.cache_read + usage.cache_write;
 }
 
-/** 在窄列中按千、百万、十亿缩写数量。 */
-export function fmtCompact(n: number): string {
-  if (n >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
-  if (n >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
-  if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
-  return String(Math.round(n));
-}
+export { formatTokens as fmtCompact } from "../utils/tokenCount.js";
 
 const integerFormat = new Intl.NumberFormat("zh-CN");
 

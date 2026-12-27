@@ -11,6 +11,7 @@
   import type { ChartBucket, ChartHoverDetail } from "../types/index.js";
   import { filterVisibleChartBuckets, getXAxisLabels } from "./chartBuckets.js";
   import { lineChartPeak, lineSeriesValues } from "./chartLines.js";
+  import { shareLabel } from "./breakdownMetric.js";
   import { pieHitSectorPaths } from "./pieHitAreas.js";
   import { disclosureMotion } from "../utils/disclosureMotion.js";
   import { scrollFade } from "../utils/scrollFade.js";
@@ -427,6 +428,10 @@
     return Array.from(merged.values()).filter((s) => val(s) > 0).sort((a, b) => val(b) - val(a));
   });
   let pieTotal = $derived(pieSlices.reduce((sum, s) => sum + val(s), 0));
+  // 高度集中时把环图压成一行，优先展示可展开的完整明细。
+  let panelWidth = $state(0);
+  let compactPie = $derived(desktop && !!legend && $chartMode === "pie" &&
+    (panelWidth <= 760 || (pieTotal > 0 && val(pieSlices[0]) >= pieTotal * .9)));
   let localSlice = $state(-1);
   let sharedLegend = $derived(desktop && !!legend);
   let hoveredSlice = $derived(sharedLegend ? (highlightedKey ? pieSlices.findIndex((slice) => slice.key === highlightedKey) : -1) : localSlice);
@@ -584,6 +589,8 @@
 <div
   class="ch"
   class:desktop
+  class:compact-pie={compactPie}
+  bind:clientWidth={panelWidth}
   bind:this={chartContainerEl}
   onmouseleave={onLeave}
   role="region"
@@ -811,8 +818,16 @@
                   <span>{focus ? ($chartSegmentMode === "project" ? "当前项目" : "当前模型") : byTokens ? "用量最高" : "费用最高"}</span>
                   <i style:background={segmentColorFn(item.key)}></i>
                   <b>{item.name}</b>
-                  {#if !focus}<span>{(item.pct * 100).toFixed(1)}%</span>{/if}
+                  {#if compactPie || !focus}<strong>{shareLabel(item.pct * 100)}</strong>{/if}
                 </div>
+                {#if compactPie}
+                  <div class="share-summary">
+                    <b>{fmtVal(item.value)}{byTokens ? " Token" : ""}</b>
+                    {#if arcs.length > 1}
+                      <span>其余合计 {fmtVal(total - item.value)}{byTokens ? " Token" : ""}</span>
+                    {/if}
+                  </div>
+                {/if}
               {:else}
                 <ul class="pie-breakdown" role="list" use:scrollFade>
                   {#each arcs as arc, i}
@@ -1394,7 +1409,7 @@
   .detail-cost { font: 500 var(--fs-label)/1 var(--font-ui); color: var(--t1); font-variant-numeric: tabular-nums; }
 
   .ch.desktop {
-    --axis-width: 48px;
+    --axis-width: 52px;
     display: grid;
     grid-template:
       "toolbar toolbar" auto
@@ -1406,7 +1421,7 @@
   }
   /* 圆环受短边限制，将多余的宽度留给可读的名称、数值和占比。 */
   .ch.desktop:has(> .pie-mode) {
-    grid-template-columns: clamp(276px, 39%, 560px) minmax(0, 1fr);
+    grid-template-columns: clamp(240px, 32%, 350px) minmax(0, 1fr);
   }
   .desktop .ch-top {
     grid-area: toolbar;
@@ -1504,8 +1519,8 @@
   .desktop .pie-wrap.shared { flex-direction: column; justify-content: center; gap: 6px; padding: 0; }
   .desktop .shared .pie-donut {
     flex: 0 1 auto;
-    width: min(100%, 412px);
-    height: min(calc(100% - 26px), 412px);
+    width: min(100%, 284px);
+    height: min(calc(100% - 26px), 284px);
     min-height: 0;
   }
   .pie-caption {
@@ -1522,6 +1537,8 @@
   }
   .pie-caption i { width: 7px; height: 7px; margin-left: 5px; border-radius: 2px; flex: none; }
   .pie-caption b { font-weight: 500; color: var(--t1); overflow: hidden; text-overflow: ellipsis; }
+  .pie-caption strong { color: var(--t1); font-weight: 600; }
+  .pie-caption span, .pie-caption strong { flex: none; }
   .desktop .pie-slice { transition: opacity 100ms ease; will-change: auto; }
   .desktop .pie-slice.active { filter: none; }
   .desktop .pie-donut {
@@ -1529,7 +1546,7 @@
     width: 41%;
     height: 100%;
   }
-  .desktop .pie-center-label { font-size: 5px; }
+  .desktop .pie-center-label { font-size: 5.4px; }
   .desktop .pie-center-value { font-size: 7.5px; }
   .desktop .pie-breakdown { max-height: 100%; }
   .desktop .pie-row { padding: 7px 4px; }
@@ -1565,6 +1582,41 @@
       grid-template: "toolbar" auto "chart" 230px "axis" auto "details" minmax(185px, 1fr) / minmax(0, 1fr);
     }
     .details { border-left: 0; border-top: 1px solid var(--border); }
+  }
+  .ch.desktop.compact-pie {
+    grid-template: "toolbar" auto "chart" clamp(62px, 10vh, 88px) "details" minmax(175px, 1fr) / minmax(0, 1fr);
+  }
+  .compact-pie .details {
+    container-name: share-details;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+  .compact-pie .chart-body.pie-mode { padding-block: 5px; }
+  .compact-pie .pie-wrap.shared { flex-direction: row; justify-content: flex-start; gap: 14px; }
+  .compact-pie .shared .pie-donut { width: clamp(52px, 8.6vh, 76px); height: 100%; flex-shrink: 0; }
+  .compact-pie .pie-center-label, .compact-pie .pie-center-value { display: none; }
+  .compact-pie .pie-caption { font-size: 13px; gap: 9px; }
+  .compact-pie .pie-caption i { display: none; }
+  .compact-pie .pie-caption b { font-weight: 550; }
+  .compact-pie .pie-caption strong { font-size: 18px; letter-spacing: -.3px; }
+  .share-summary {
+    display: flex;
+    flex: none;
+    align-items: center;
+    margin-left: auto;
+    gap: 14px;
+    font: 400 12px/1.5 var(--font-ui);
+    font-variant-numeric: tabular-nums;
+    color: var(--t3);
+  }
+  .share-summary b { font-weight: 550; color: var(--t1); }
+  .share-summary span { border-left: 1px solid var(--border); padding-left: 14px; }
+  @container (max-width: 845px) {
+    .compact-pie .pie-wrap.shared { gap: 8px; }
+    .compact-pie .pie-caption { font-size: 12px; }
+    .compact-pie .pie-caption strong { font-size: 16px; }
+    .share-summary { flex-direction: column; gap: 1px; align-items: flex-end; }
+    .share-summary span { border: none; padding: 0; }
   }
   .desktop-axis span {
     position: absolute;

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatCost } from "../utils/format.js";
   import { settings } from "../stores/settings.js";
-  import { hitRate } from "../monitor/requestLog";
+  import { formatChineseNumber, hitRate } from "../monitor/requestLog";
   import Icon from "../monitor/Icon.svelte";
   import { fmtCompact } from "../monitor/types";
   import { tr } from "../i18n/index.js";
@@ -99,21 +99,9 @@
     return countFormat.format(n);
   }
 
-  // The card line is ~140px wide and token counts run to billions, so every
-  // number on it stays within 4 characters (128M, 34.2M, 2.7B); exact values
-  // are in each item's tooltip. Always K/M/B, so Chinese doesn't switch to 万/亿.
-  // At most 3 significant digits and 1 decimal (128M, 34.2M, 2.7B). Engines without
-  // `roundingPriority` fall back to 3 significant digits (2.71B), which still fits.
-  const shortFormat = new Intl.NumberFormat("en", {
-    notation: "compact",
-    maximumSignificantDigits: 3,
-    maximumFractionDigits: 1,
-    roundingPriority: "lessPrecision",
-  });
   function shortCount(n: number): string {
-    return shortFormat.format(n);
+    return formatChineseNumber(Math.round(n));
   }
-  /** Line and file counts: exact up to 9,999, then short (+128K). */
   function lineCount(n: number): string {
     return n < 10_000 ? formatCount(n) : shortCount(n);
   }

@@ -1,11 +1,4 @@
-/**
- * Display formatting for amounts, tokens and times.
- *
- * Money and token counts use a fixed en-US style in every UI language on
- * purpose: the tray title is formatted in Rust (`usage/money.rs`) the same way,
- * so the popover and the menu bar never disagree. Words (relative times, and
- * later duration units) come from the `Messages` catalog the caller passes in.
- */
+/** 金额、用量与时间的显示格式。 */
 import type { DateParts, Messages } from "../i18n/messages.js";
 import type { UsagePayload } from "../types/index.js";
 import { en } from "../i18n/en.js";
@@ -102,25 +95,7 @@ export function formatModelCost(
   return formatCost(value);
 }
 
-export function formatTokens(count: number): string {
-  if (count >= 1_000_000_000) return `${(count / 1_000_000_000).toFixed(1)}B`;
-  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1)}M`;
-  if (count >= 1_000) return `${Math.round(count / 1_000)}K`;
-  return count.toString();
-}
-
-/**
- * Token counts on a chart axis. Ticks are round (1/2/5 × 10^k) or half of one,
- * so a trailing ".0" is noise and a half step has to keep its decimal (2.5K,
- * where formatTokens would round to 3K). Short enough for the y-axis column.
- */
-export function formatAxisTokens(count: number): string {
-  const units: Array<[number, string]> = [[1e9, "B"], [1e6, "M"], [1e3, "K"]];
-  for (const [size, suffix] of units) {
-    if (count >= size) return `${Number((count / size).toFixed(1))}${suffix}`;
-  }
-  return `${Number(count.toFixed(1))}`;
-}
+export { formatTokens, formatChineseNumber as formatAxisTokens } from "./tokenCount.js";
 
 /** Short past offset from now, e.g. "5m ago" (footer, synced devices). */
 export function formatTimeAgo(isoString: string, t: Messages, now = Date.now()): string {

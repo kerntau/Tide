@@ -12,6 +12,7 @@
     scopePercent,
     sessionTarget,
     sharePercent,
+    shareLabel,
     sortDevices,
     sortProjects,
   } from "./breakdownMetric.js";
@@ -51,11 +52,6 @@
     if (!path) return "project:none";
     const key = "project:" + path;
     return projectKeys.has(key) ? key : "project:other";
-  }
-  function shareLabel(percent: number | null) {
-    if (percent == null) return "—";
-    if (percent > 0 && percent < 0.1) return "<0.1%";
-    return Number(percent.toFixed(1)) + "%";
   }
   let visibleProjects = $derived(sortProjects(projects, $chartMetric));
   let projectsTotal = $derived(projects.reduce((sum, p) => sum + (byTokens ? p.tokens : p.cost), 0));
@@ -347,8 +343,7 @@
           </span>
           <span class="model-cost" title="点击查看计费档位和单价">{row.pricing_available === false && !row.cost ? "未计价" : formatModelCost(row.cost, row.pricing_available, row.model_key, $tr)}</span>
           <span class="model-tokens" title={tokenText + " Token"}>
-            <span class="compact">{formatTokens(row.tokens)}</span>
-            <span class="exact">{tokenText}</span>
+            {formatTokens(row.tokens)}
           </span>
           <span class="model-ratio">{shareLabel(percent)}</span>
           {#if percent != null}
@@ -680,10 +675,7 @@
     .models .bd-sep .model-ratio { grid-column: 5 / -1; }
     .model-row { min-height: 40px; }
   }
-  .model-tokens .exact { display: none; }
   @container (min-width: 700px) {
-    .model-tokens .compact { display: none; }
-    .model-tokens .exact { display: inline; }
     .models {
       grid-template-columns: 15px minmax(0, 1fr) minmax(84px, max-content) minmax(98px, max-content) 26% 54px;
     }

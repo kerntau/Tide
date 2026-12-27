@@ -27,10 +27,6 @@
   const appWindow = getCurrentWebviewWindow();
   const FIXED_WINDOW = usesFloatingStatusWidget();
   const BLUR_GUARD_MS = 180;
-  const compact = new Intl.NumberFormat("en", {
-    notation: "compact",
-    maximumSignificantDigits: 3,
-  });
 
   type BallSummary = {
     today_tokens: number;
@@ -67,7 +63,7 @@
     const end = trail.at(-1)?.second;
     if (end == null || !trail.some((point) => point.speed > 0)) return null;
     const peak = Math.max(1, ...trail.map((point) => point.speed));
-    // 末点两侧预留半径，基线与右侧两条进度条对齐。
+    // 两端留出末点半径，避免速度峰值被裁切。
     let lastY = 10;
     const path = trail.map((point, index) => {
       const x = 62 - 60 * (end - point.second) / (trailSeconds - 1);
@@ -102,17 +98,16 @@
   const today = $derived.by(() => {
     if (!summary) return "—";
     const tokens = summary.today_tokens;
-    if (tokens >= 1e15) return tokens.toExponential(1).replace("+", "");
-    const amount = formatChineseNumber(tokens, { decimals: tokens >= 1e8 && tokens < 1e9 ? 2 : 1 });
-    // 圆心仅容四位数字加单位，原始精确值可在悬停时查看。
-    return amount.length > 5 ? formatChineseNumber(tokens, { decimals: 0 }) : amount;
+    const amount = formatChineseNumber(tokens, { decimals: 2 });
+    if (amount.length <= 5) return amount;
+    return formatChineseNumber(tokens, { decimals: amount.length <= 6 ? 1 : 0 });
   });
   // 反重力在响应结束时一次写入用量，等待期间不能把上轮的生成速度当作实时吞吐。
   const usePrevious = $derived(summary?.agent === "antigravity" && summary.throughput === 0);
   const speedValue = $derived(usePrevious ? summary?.last_speed : summary?.throughput);
-  const speedLabel = $derived(usePrevious && speedValue != null ? "上次速度" : "吞吐量");
+  const speedLabel = $derived(usePrevious && speedValue != null ? "上次速度" : "近5秒总速");
   const speed = $derived(speedValue == null ? "—"
-    : speedValue >= 1000 ? compact.format(speedValue) : speedValue.toFixed(1));
+    : speedValue >= 1000 ? formatChineseNumber(Math.round(speedValue)) : speedValue.toFixed(1));
   const generation = $derived.by(() => {
     if (summary?.generating_since == null) return "";
     const elapsed = Math.max(0, summary.sampled_at - summary.generating_since);
@@ -120,12 +115,14 @@
     return (summary.streaming ? "生成中 " : "等待中 ") + time;
   });
   const source = $derived(summary?.agent ? agentName(summary.agent) : "");
+  // 反重力可能同时给出展示名、响应型号和请求名。仅在展开面板显示最具体的可读名称。
+  const model = $derived(summary?.display_model || modelName(summary?.response_model || summary?.model || null));
   const showInput = $derived(summary?.context_rate == null && summary?.last_input != null);
   const thirdLabel = $derived(showInput ? "最近输入" : "上下文");
   const thirdValue = $derived(showInput && summary?.last_input != null
-    ? compact.format(summary.last_input)
+    ? formatChineseNumber(summary.last_input)
     : percent(summary?.context_rate));
-  const delta = $derived(summary?.recent_tokens ? "+" + compact.format(summary.recent_tokens) : "");
+  const delta = $derived(summary?.recent_tokens ? formatChineseNumber(summary.recent_tokens) : "");
   const description = $derived(summary
     ? [
         source && summary.last_activity ? source + " · 最近活动 " + fmtTime(summary.last_activity) : "暂无活跃会话",
@@ -151,7 +148,7 @@
     usePrevious
       ? speedValue != null ? "上次速度取当前会话最近一次已完成请求的输出速度。" : "等待反重力写入生成耗时与输出量。"
       : "吞吐量为所选 Agent 近 5 秒平均输出，折线显示近 20 秒的变化。",
-    "圆环和缓存命中率取最近活跃会话的最新请求。",
+    "缓存命中率取最近活跃会话的最新请求。",
     showInput ? "会话未报告上下文上限，显示最近请求的输入量（含缓存）。" : "上下文取最近活跃会话。",
     "单击打开 Tide",
   ].join("\n"));
@@ -484,24 +481,14 @@
       if (event.detail === 0) void setExpanded(!expanded, "keyboard");
     }}
   >
-    <svg class="ring" viewBox="0 0 64 64" aria-hidden="true">
-      <circle cx="32" cy="32" r="29.4" />
-      {#if summary?.cache_hit_rate != null}
-        <circle
-          class="progress"
-          class:empty={summary.cache_hit_rate === 0}
-          cx="32" cy="32" r="29.4" pathLength="100" stroke-dasharray="100"
-          stroke-dashoffset={100 - summary.cache_hit_rate * 100}
-          transform="rotate(-90 32 32)"
-        />
-      {/if}
-    </svg>
     <span class="ball-label">
       {#if !sampleFailed}<img src={tideIcon} alt="Tide" draggable="false" />{/if}
       {sampleFailed ? "重试中" : "今日"}
     </span>
     <strong class:compact={today.length >= 5}>{today}</strong>
-    <span class="ball-unit" class:delta={!!delta}>{delta || "Token"}</span>
+    <span class="ball-unit" class:delta={!!delta}>
+      {#if delta}5秒 +{delta}{:else}Token{/if}
+    </span>
   </button>
   <div class="glass-clip">
     <div bind:this={capsule} class="capsule" class:expanded class:closing>
@@ -511,11 +498,35 @@
           class="panel"
           inert={!expanded || closing}
           onclick={openDashboard}
-          aria-label={[source, "打开 Tide", speedLabel + " " + (speedValue != null ? speed + " Token 每秒" : "暂无数据"),
+          aria-label={[source, model, "打开 Tide", speedLabel + " " + (speedValue != null ? speed + " Token 每秒" : "暂无数据"),
             generation, "缓存命中 " + percent(summary?.cache_hit_rate), thirdLabel + " " + thirdValue].filter(Boolean).join("，")}
           title={panelHint}
         >
-          <span class="metric speed" class:missing={speedValue == null}>
+          <span class="session">
+            <span class="identity">
+              {#if summary?.agent}
+                <Mark id={summary.agent} name={source} />
+                <span class="agent">{source}</span>
+                {#if model !== "—"}<span class="model">{model}</span>{/if}
+              {:else}
+                <Icon name="agents" size={15} />
+                {sampleFailed ? "读取失败，正在重试" : summary ? "暂无活跃会话" : "正在读取用量"}
+              {/if}
+            </span>
+            <span class="metric">
+              <span>缓存</span><b>{percent(summary?.cache_hit_rate)}</b>
+              {#if summary?.cache_hit_rate != null}
+                <span class="track" aria-hidden="true"><i style:transform={"scaleX(" + Math.min(1, summary.cache_hit_rate) + ")"}></i></span>
+              {/if}
+            </span>
+            <span class="metric">
+              <span>{thirdLabel}</span><b>{thirdValue}</b>
+              {#if summary?.context_rate != null}
+                <span class="track" aria-hidden="true"><i style:transform={"scaleX(" + Math.min(1, summary.context_rate) + ")"}></i></span>
+              {/if}
+            </span>
+          </span>
+          <span class="speed">
             <span class="label"><Icon name="activity" size={12} />{speedLabel}</span>
             <strong>{speed}{#if speedValue != null}<small>tok/s</small>{/if}</strong>
             {#if generation}
@@ -529,50 +540,6 @@
                 {/if}
               </svg>
             {/if}
-          </span>
-          <span class="metric hit" class:missing={summary?.cache_hit_rate == null}>
-            <span class="label"><Icon name="models" size={12} />缓存命中</span>
-            <strong>{percent(summary?.cache_hit_rate)}</strong>
-            <span class="track" aria-hidden="true">
-              {#if summary?.cache_hit_rate != null}
-                <i style:transform={"scaleX(" + Math.min(1, summary.cache_hit_rate) + ")"}></i>
-              {/if}
-            </span>
-          </span>
-          <span class="metric context" class:missing={summary?.context_rate == null && !showInput}>
-            <span class="label">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true">
-                <path d="M10 3a9 9 0 1 0 11 11H10Z" />
-                <path d="M14 2v8h8a9 9 0 0 0-8-8Z" fill="currentColor" stroke="none" />
-              </svg>{thirdLabel}
-            </span>
-            <strong>{thirdValue}</strong>
-            {#if showInput}
-              <small>Token</small>
-            {:else}
-              <span class="track" aria-hidden="true">
-                {#if summary?.context_rate != null}
-                  <i style:transform={"scaleX(" + Math.min(1, summary.context_rate) + ")"}></i>
-                {/if}
-              </span>
-            {/if}
-          </span>
-          <span class="open">
-            {#if summary?.agent}
-              <span class="source">
-                <Mark id={summary.agent} name={source} />
-                {#if summary.agent === "claude-desktop" || summary.agent === "pi-desktop"}
-                  <span>桌面</span>
-                {:else if summary.agent === "claude-code"}
-                  <span>终端</span>
-                {/if}
-              </span>
-            {:else if summary && summary.sessions === 0}
-              <span class="idle">空闲</span>
-            {/if}
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path d="M6 18 18 6M7 6h11v11" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
           </span>
         </button>
       </div>
@@ -629,7 +596,6 @@
     --subtle: light-dark(#28323d20, #f1f4f725);
     --hover: light-dark(#fff, #303337);
     --signal: light-dark(#507398, #9fc2ea);
-    --signal-soft: color-mix(in srgb, var(--signal) 13%, transparent);
     --error: light-dark(#ad322c, #ffb0a7);
     --background: light-dark(#f8fafd, #1c222c);
     --ease: cubic-bezier(.2, .76, .22, 1);
@@ -671,10 +637,6 @@
   :global(html[data-glass]) .shell:not(.dragging) .capsule {
     box-shadow: inset 0 0 0 .75px var(--edge), inset 0 1px 1px light-dark(#fffd, #ffffff0b),
       inset 0 -3px 10px light-dark(#44658b08, #101c2b1c);
-  }
-  :global(html[data-glass]) .ring { stroke-width: 1.35; }
-  :global(html[data-glass]) .metric + .metric::before {
-    background: linear-gradient(transparent, var(--subtle) 35% 65%, transparent);
   }
   .shell[data-direction="left"] {
     --travel: calc(100% - var(--face));
@@ -753,30 +715,12 @@
     isolation: isolate;
   }
 
-  .ring {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    pointer-events: none;
-    fill: none;
-    stroke: light-dark(#cdd9e7, #424c5c);
-    stroke-width: 1.5;
-    transition: transform var(--fold);
-  }
-
-  /* 展开后让圆环嵌在胶囊里。触控热区与数字始终保持原位。 */
-  .ball-handle.inPanel .ring, .ball-handle.inPanel::before {
-    transform: scale(.89);
+  /* 圆面只显示用量，缓存比例只出现在所属会话下方。 */
+  .ball-handle.inPanel::before {
+    transform: scale(.925);
     transition-timing-function: var(--ease);
   }
-  .progress {
-    stroke: var(--signal);
-    stroke-linecap: round;
-    transition: stroke-dashoffset 190ms var(--ease), opacity 120ms ease;
-  }
 
-  .progress.empty { opacity: 0; }
   /* 复用应用图标，让黑 T 的白底融入圆盘，深色模式反向混合。 */
   .ball-label img {
     width: 14px;
@@ -790,11 +734,6 @@
     mix-blend-mode: screen;
   }
   .ball-handle.active .ball-label { color: var(--text); }
-
-  .failed .ring {
-    stroke: var(--error);
-    stroke-dasharray: 4 3;
-  }
 
   .failed .ball-label {
     color: var(--error);
@@ -821,6 +760,7 @@
     inset: calc(var(--rim) + 1px);
     border-radius: inherit;
     background: var(--hover);
+    box-shadow: inset 0 0 0 1px var(--subtle), 0 1px 4px #1427400a;
     transition: transform var(--fold), background-color 120ms ease;
     z-index: -1;
   }
@@ -833,7 +773,7 @@
     white-space: nowrap;
   }
 
-  .ball-unit.delta { color: var(--signal); font-weight: 600; }
+  .ball-unit.delta { color: var(--signal); font-size: 9px; letter-spacing: -.15px; font-weight: 600; }
 
   .ball-label {
     display: flex;
@@ -858,79 +798,94 @@
   }
 
   .ball-handle strong { line-height: 20px; font-size: 15px; font-weight: 650; }
-  .ball-handle strong.compact { font-size: 14px; }
+  .ball-handle strong.compact { font-size: 13.5px; }
 
   .panel {
     width: 100%;
     height: 100%;
     border-radius: 999px;
-    padding-right: 15px;
     display: grid;
     align-items: center;
-    grid-template-columns: 1.16fr 1.04fr 1fr 32px;
+    grid-template-columns: minmax(0, 1fr) 88px;
+    padding: 0 6px 0 18px;
   }
 
-  .shell[data-direction="left"] .panel {
-    padding: 0 0 0 15px;
-    grid-template-columns: 32px 1.16fr 1.04fr 1fr;
+  .shell[data-direction="right"] .panel {
+    padding: 0 18px 0 6px;
+    grid-template-columns: 88px minmax(0, 1fr);
   }
-
-  .shell[data-direction="left"] .open { order: -1; }
-
-  .metric {
-    position: relative;
+  .shell[data-direction="right"] .speed { order: -1; }
+  .session {
+    min-width: 0;
     display: grid;
-    justify-items: center;
-    gap: 2px;
-    grid-template-rows: var(--rows);
-    align-items: center;
-    white-space: nowrap;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding-right: 13px;
+    gap: 5px 13px;
+    border-right: 1px solid var(--subtle);
   }
-
-  .label {
+  .shell[data-direction="right"] .session {
+    padding: 0 0 0 13px;
+    border: 0;
+    border-left: 1px solid var(--subtle);
+  }
+  .identity, .label, .metric {
     display: flex;
     align-items: center;
-    gap: 3px;
-    font-size: 10.5px;
-    line-height: 14px;
-    font-weight: 500;
     color: var(--muted);
+    font-size: 10.5px;
+    font-weight: 500;
+    line-height: 15px;
+    white-space: nowrap;
   }
-
-  .label :global(svg) { color: var(--signal); opacity: .94; }
-
-  .metric + .metric::before {
-    content: "";
-    position: absolute;
-    top: 9px;
-    bottom: 9px;
-    left: 0;
-    width: 1px;
-    background: var(--subtle);
+  .identity {
+    grid-column: 1 / -1;
+    gap: 4px;
+    text-align: left;
+    font-size: 11px;
+    height: 18px;
   }
-
-  .metric strong {
-    font-size: 15px;
-    font-weight: 620;
-    line-height: 20px;
-    font-variant-numeric: tabular-nums;
+  .identity :global(.mark) { zoom: .52; }
+  .agent, .model { overflow: hidden; text-overflow: ellipsis; }
+  .agent { flex: 0 0 auto; max-width: 48%; }
+  .model {
+    color: var(--text);
+    padding-left: 6px;
+    margin-left: 1px;
+    border-left: 1px solid var(--subtle);
+    font-weight: 600;
+    line-height: 13px;
+  }
+  .metric {
+    position: relative;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 2px;
+    padding-bottom: 6px;
+  }
+  .metric b { color: var(--text); font-weight: 600; font-size: 12px; }
+  .speed {
+    display: grid;
+    justify-items: center;
+    align-items: center;
+    grid-template-rows: var(--rows);
+    gap: 2px;
+    white-space: nowrap;
+  }
+  .label { gap: 4px; }
+  .label :global(svg) { color: var(--signal); }
+  .speed strong {
     display: flex;
     align-items: baseline;
     gap: 3px;
-    color: var(--text);
+    font-size: 16px;
   }
-
-  small {
-    font-size: 9.5px;
-    font-weight: 500;
-    line-height: 1;
-    color: var(--muted);
-  }
-
-  .spark, .track { width: 66%; color: var(--signal); }
-  .spark { height: 10px; fill: none; }
+  small { font-size: 9.5px; font-weight: 500; color: var(--muted); line-height: 1; }
+  .spark { width: 74%; color: var(--signal); height: 11px; fill: none; }
   .track {
+    position: absolute;
+    inset: auto 0 0;
     height: 2.5px;
+    color: var(--signal);
     border-radius: 3px;
     background: var(--subtle);
     overflow: hidden;
@@ -943,70 +898,12 @@
     transform-origin: left;
     transition: transform 190ms var(--ease);
   }
-  .missing .track, .missing .spark { visibility: hidden; }
-  .missing strong, .missing .label :global(svg) { color: var(--tide-muted); }
-
-  .open {
-    position: relative;
-    display: grid;
-    place-items: center;
-    width: 32px;
-    height: 32px;
-    border-radius: 50%;
-    color: var(--muted);
-    background: var(--hover);
-    box-shadow: inset 0 0 0 1px var(--subtle);
-    transition: background 120ms ease, color 120ms ease, transform 120ms var(--ease);
-  }
-
-  .open:has(.source) {
-    grid-template-rows: 32px;
-    background: var(--hover);
-    box-shadow: inset 0 0 0 .75px var(--subtle), 0 1px 5px #151a210a;
-    color: var(--text);
-  }
-  .open:has(.idle, .source span:not(.mark)) { background: transparent; box-shadow: none; }
-  .open:has(.idle) { gap: 3px; }
-  .idle { grid-row: 2; font-size: 10px; line-height: 12px; }
-  .source, .open > svg {
-    grid-area: 1 / 1;
-    transition: opacity 120ms ease, transform 140ms var(--ease);
-  }
-  .source {
-    display: grid;
-    justify-items: center;
-    gap: 2px;
-    line-height: 12px;
-    font-size: 10px;
-    font-weight: 550;
-  }
-  .source :global(.mark) { zoom: .65; }
-  .source:not(:has(> span:not(.mark)))::after {
-    content: "";
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    width: 8px;
-    height: 8px;
-    border: 1.5px solid light-dark(#f4f7fc, #252f3c);
-    border-radius: 50%;
-    background: var(--signal);
-  }
-  .source + svg { opacity: 0; transform: translate(-2px, 2px); }
-  .open:hover .source, .panel:focus-visible .source { opacity: 0; transform: scale(.92); }
-  .open:hover > svg, .panel:focus-visible .open > svg { opacity: 1; transform: none; }
-  .open:hover:not(:has(.idle)), .panel:focus-visible .open:not(:has(.idle)) {
-    background: var(--signal-soft);
-    color: var(--signal);
-  }
-
-  .panel:active .open { opacity: .8; transform: scale(.96); }
+  .panel:hover .model, .panel:focus-visible .model { color: var(--signal); }
 
   .spark .trace { transition: d 185ms var(--ease); }
   .spark circle { transition: cy 185ms var(--ease); }
 
   @media (prefers-reduced-motion: reduce) {
     .shell *, .shell *::before, .shell *::after { transition: none !important; }
-    .panel:active .open { transform: none; }
   }
 </style>
