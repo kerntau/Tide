@@ -67,60 +67,62 @@
   {#if tab === '会话'}
     <div class="session-list">
       {#each sessions as row (row.agent + ':' + row.id)}
-        <details>
-          <summary>
-            <Mark id={row.agent} name={agentName(row.agent)} />
-            <div class="grow">
-              <div class="row-title">
-                <b>{row.project || agentName(row.agent)}</b>
-                <span class={['status', {
-                  warning: ['quiet', 'waiting', 'retry', 'limited'].includes(row.activity),
-                  failed: ['error', 'timeout', 'interrupted'].includes(row.activity),
-                  ok: ['tool', 'working', 'active'].includes(row.activity),
-                }]}>
-                  {activityLabels[row.activity]}
-                </span>
+        <div class="session-entry">
+          <details>
+            <summary>
+              <span class="session-start">
+                <span class="chevron" aria-hidden="true"><Icon name="right" size={14} /></span>
+                <Mark id={row.agent} name={agentName(row.agent)} />
+              </span>
+              <div class="grow">
+                <div class="row-title">
+                  <b>{row.project || agentName(row.agent)}</b>
+                  <span class={['status', {
+                    warning: ['quiet', 'waiting', 'retry', 'limited'].includes(row.activity),
+                    failed: ['error', 'timeout', 'interrupted'].includes(row.activity),
+                    ok: ['tool', 'working', 'active'].includes(row.activity),
+                  }]}>
+                    {activityLabels[row.activity]}
+                  </span>
+                </div>
+                <div class="row-sub" title={row.id}>
+                  {row.project ? agentName(row.agent) + ' · ' : ''}{row.last_request ? displayModel(row.last_request) : modelName(row.model) || "未知模型"} · {row.id.slice(0, 8)}
+                </div>
               </div>
-              <div class="row-sub" title={row.id}>
-                {row.project ? agentName(row.agent) + ' · ' : ''}{row.last_request ? displayModel(row.last_request) : modelName(row.model) || "未知模型"} · {row.id.slice(0, 8)}
+              <div class="session-stats pid">
+                <span>PID {row.pid ?? '—'}</span><small>{row.provider ?? '未知供应商'}</small>
               </div>
+              <div class="session-stats cache" title="近 60 秒，缓存读取量占全部输入的比例">
+                <b>{hitRate(row.minute)}</b><small>缓存命中</small>
+              </div>
+              <div class="session-stats context" title={row.context ? fmtCompact(row.context.used) + " / " + fmtCompact(row.context.limit) + " Token" : "会话未提供上下文窗口信息"}>
+                <b>{row.context ? fmtPercent(row.context.used / row.context.limit) : "—"}</b>
+                <small>{row.context && row.agent === "antigravity" ? "上下文估计" : "上下文"}</small>
+              </div>
+              <div class="session-stats" title="近 60 秒平均输出速度">
+                <b>{row.throughput.toFixed(1)} tok/s</b><small>{fmtAgo(row.last_activity, snapshot.now)}</small>
+              </div>
+              <div class="session-stats cost">
+                <span>{fmtCompact(totalTokens(row.today))} tok</span><small>今日 {fmtCost(row.today.cost, currency)}</small>
+              </div>
+            </summary>
+            <div class="detail">
+              <span class="wide">会话 <code>{row.id}</code></span>
+              <span>供应商 {row.provider ?? '—'}</span>
+              <span>{row.pid ? '日志持有进程 ' + row.pid : '未确认关联进程'}</span>
+              <span>会话活动跨度 {fmtDuration(row.last_activity - row.first_activity)}</span>
+              <span>最近首 Token {fmtLatency(row.first_token_ms)}</span>
+              <span>最近请求 {fmtLatency(row.latency_ms)}</span>
+              <span>最近整轮 {fmtLatency(row.turn_ms)}</span>
+              <span class="wide">今日输入 {fmtCompact(row.today.input)} · 输出 {fmtCompact(row.today.output)} · 缓存读 {fmtCompact(row.today.cache_read)} · 缓存写 {fmtCompact(row.today.cache_write)}</span>
             </div>
-            <div class="session-stats pid">
-              <span>PID {row.pid ?? '—'}</span><small>{row.provider ?? '未知供应商'}</small>
-            </div>
-            <div class="session-stats cache" title="近 60 秒，缓存读取量占全部输入的比例">
-              <b>{hitRate(row.minute)}</b><small>缓存命中</small>
-            </div>
-            <div class="session-stats context" title={row.context ? fmtCompact(row.context.used) + " / " + fmtCompact(row.context.limit) + " Token" : "会话未提供上下文窗口信息"}>
-              <b>{row.context ? fmtPercent(row.context.used / row.context.limit) : "—"}</b>
-              <small>{row.context && row.agent === "antigravity" ? "上下文估计" : "上下文"}</small>
-            </div>
-            <div class="session-stats" title="近 60 秒平均输出速度">
-              <b>{row.throughput.toFixed(1)} tok/s</b><small>{fmtAgo(row.last_activity, snapshot.now)}</small>
-            </div>
-            <div class="session-stats cost">
-              <span>{fmtCompact(totalTokens(row.today))} tok</span><small>今日 {fmtCost(row.today.cost, currency)}</small>
-            </div>
-            {#if row.has_requests}
-              <button class="session-link direct" title="追溯会话请求" onclick={(event) => {
-                event.preventDefault();
-                openSession(row.id, row.agent);
-              }}>查看请求 <Icon name="arrow" size={14} /></button>
-            {/if}
-            <span class="chevron" aria-hidden="true"><Icon name="right" size={15} /></span>
-          </summary>
-          <div class="detail">
-            <span class="wide">会话 <code>{row.id}</code>
-            </span>
-            <span>供应商 {row.provider ?? '—'}</span>
-            <span>{row.pid ? '日志持有进程 ' + row.pid : '未确认关联进程'}</span>
-            <span>会话活动跨度 {fmtDuration(row.last_activity - row.first_activity)}</span>
-            <span>最近首 Token {fmtLatency(row.first_token_ms)}</span>
-            <span>最近请求 {fmtLatency(row.latency_ms)}</span>
-            <span>最近整轮 {fmtLatency(row.turn_ms)}</span>
-            <span class="wide">今日输入 {fmtCompact(row.today.input)} · 输出 {fmtCompact(row.today.output)} · 缓存读 {fmtCompact(row.today.cache_read)} · 缓存写 {fmtCompact(row.today.cache_write)}</span>
-          </div>
-        </details>
+          </details>
+          {#if row.has_requests}
+            <button type="button" class="session-link direct"
+              aria-label={"查看请求 · " + (row.project || agentName(row.agent)) + " · " + row.id.slice(0, 8)}
+              onclick={() => openSession(row.id, row.agent)}>查看请求</button>
+          {/if}
+        </div>
       {:else}
         <div class="empty">
           <b>当前范围内没有会话</b>
@@ -221,7 +223,6 @@
 </section>
 
 <style>
-  .direct { display: inline-flex; gap: 4px; align-items: center; margin-left: 9px; font-size: 12px; }
   .issue-count { min-width: 24px; padding: 2px 6px; font-weight: 600; border-radius: 5px; color: var(--red); background: color-mix(in srgb, currentColor 8%, transparent); }
   .issue-count.slow { color: var(--amber); }
   .issue-count:hover { background: color-mix(in srgb, currentColor 15%, transparent); }
@@ -231,6 +232,5 @@
   }
   @container monitor (max-width: 790px) {
     .session-list .session-stats.cost { display: none; }
-    .direct { margin-left: 0; }
   }
 </style>

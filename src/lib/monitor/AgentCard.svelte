@@ -174,7 +174,7 @@
               <td class="num" title={'近 60 秒读取 ' + fmtInt(row.minute.cache_read) + ' · 写入 ' + fmtInt(row.minute.cache_write)}>{hitRate(row.minute)}</td>
               <td class="num">{fmtInt(totalTokens(row.minute))}</td>
               <td class="num">{fmtCost(row.today.cost, currency)}</td>
-              <td class="num">{#if row.has_requests ?? row.last_request}<button class="session-link" onclick={() => openSession(row.id, row.agent)}>查看请求 →</button>{/if}</td>
+              <td class="num">{#if row.has_requests ?? row.last_request}<button class="session-link" aria-label={"查看请求 · " + (row.project || agent.name) + " · " + row.id.slice(0, 8)} onclick={() => openSession(row.id, row.agent)}>查看请求</button>{/if}</td>
             </tr>
           {/each}
         </tbody>
