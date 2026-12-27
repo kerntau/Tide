@@ -1,0 +1,15 @@
+/* 主窗口和悬浮球共用同一套底色、强调色和文字层级。 */
+:root[data-theme] {
+  --tide: light-dark(#2869b4, #91bffa);
+  --tide-on: light-dark(#fff, #131316);
+  --tide-soft: light-dark(#e9f2fe, #203650);
+  --tide-ink: light-dark(#192134, #f1f4fa);
+  --tide-secondary: light-dark(#515c70, #c3cbd8);
+  --tide-muted: light-dark(#687285, #9caabe);
+  --tide-panel: light-dark(#fff, #191c23);
+  --tide-well: light-dark(#eff2f6, #252a34);
+  --tide-line: light-dark(#192d4b1b, #e1edff1c);
+  --tide-shadow: 0 1px 2px #101c3007, 0 3px 8px #101c3003;
+  --tide-radius: 10px;
+  --tide-font: "Segoe UI Variable Text", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+}

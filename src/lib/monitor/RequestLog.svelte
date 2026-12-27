@@ -1,0 +1,649 @@
+<script lang="ts">
+  import Icon from "./Icon.svelte";
+  import Mark from "./Mark.svelte";
+  import { activityLabels, agentName, fmtInt, fmtCost, fmtTime, totalTokens, type Currency, type Snapshot, type RequestRow } from "./types";
+  import {
+    REQUEST_LOG_COLUMNS, resolveRequestLogColumns, requestLogPinnedStart, setRequestLogColumn,
+    TOGGLEABLE_REQUEST_LOG_COLUMNS, formatChineseNumber, hitRate, hitRatio, requestTotals, failed, modelName,
+    statusText, requestModel, modelGroup, modelRoute, type RequestLogColumnId,
+  } from "./requestLog";
+
+  let { snapshot: live, currency, readHistory, visible, splitProviders }: {
+    visible: boolean;
+    splitProviders: boolean;
+    readHistory: (start: number, end: number) => Promise<RequestRow[]>;
+    snapshot: Snapshot;
+    currency: Currency;
+  } = $props();
+
+  // 翻页时保留一份不可变的快照，避免新记录把当前页面的行挤走。
+  let frozen = $state.raw<Snapshot | null>(null);
+  let snapshot = $derived(frozen ?? live);
+
+  const pageSize = 50;
+  const labels = Object.fromEntries(REQUEST_LOG_COLUMNS.map((column) => [column.id, column.label]));
+  const localDate = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "medium" });
+  const sortable = new Set(["time", "total", "input", "output", "cache_read", "cache_write", "hitRate", "cost", "duration_ms", "first_ms", "speed", "status"]);
+  let filter = $state("");
+  let agent = $state("");
+  let errorsOnly = $state(false);
+  let model = $state("");
+  const tiers = { standard: "标准", long: "长上下文", peak: "高峰时段", off_peak: "空闲时段" };
+  // 分组关闭后保留型号筛选，避免使用已经消失的供应商选项。
+  $effect.pre(() => {
+    if (!splitProviders && model.includes(" · ")) model = model.split(" · ")[0];
+  });
+  let range = $state("recent");
+  let date = $state("");
+  let exactSession = $state("");
+  let pending = $state(false);
+  let historyError = $state("");
+  let retry = $state(0);
+  let loaded = $state(0);
+  let archive = $state.raw<RequestRow[]>([]);
+  const cache: RequestRow[] = [];
+  let loadedOnce = false;
+  let historyCount = $derived(snapshot.history_count);
+  let needsHistory = $derived(visible && range !== "recent");
+  let rows = $derived<RequestRow[]>(!visible ? [] : range === "recent" ? snapshot.requests : archive);
+
+  // 短暂切页保留翻页体验，长期隐藏时释放前端的历史副本。原始记录仍由采集器持有。
+  $effect(() => {
+    if (needsHistory || loaded === 0) return;
+    const timer = window.setTimeout(() => {
+      cache.length = 0;
+      archive = [];
+      loadedOnce = false;
+      loaded = 0;
+    }, 30_000);
+    return () => window.clearTimeout(timer);
+  });
+
+  // 分批取回导入顺序稳定的记录。切换标签可中断，重新进入时继续填充。
+  $effect(() => {
+    const end = historyCount;
+    retry;
+    if (!needsHistory) {
+      pending = false;
+      historyError = "";
+      return;
+    }
+    let cancelled = false;
+    async function load() {
+      pending = !loadedOnce && end > 0;
+      historyError = "";
+      try {
+        while (cache.length < end) {
+          const batch = await readHistory(cache.length, end);
+          if (cancelled) return;
+          if (!batch.length) throw new Error("历史记录读取中断");
+          cache.push(...batch);
+          loaded = cache.length;
+        }
+        archive = cache.slice(0, end);
+        loadedOnce = end > 0;
+      } catch (error) {
+        if (!cancelled) historyError = String(error);
+      } finally {
+        if (!cancelled) pending = false;
+      }
+    }
+    void load();
+    return () => { cancelled = true; };
+  });
+
+  // 最近请求可能补写耗时和状态，按原下标更新历史缓存。
+  $effect(() => {
+    if (!needsHistory) return;
+    let changed = false;
+    for (const row of snapshot.requests) {
+      const old = cache[row.index];
+      if (old && (old.status !== row.status || old.duration_ms !== row.duration_ms || old.sent !== row.sent || old.first_ms !== row.first_ms)) {
+        cache[row.index] = row;
+        changed = true;
+      }
+    }
+    if (changed && cache.length === historyCount) archive = cache.slice();
+  });
+  let compact = $state(localStorage.getItem("tokenmonitor.density") === "compact");
+  const day = new Intl.DateTimeFormat("zh-CN", { year: "2-digit", month: "2-digit", day: "2-digit" });
+  let today = $derived(new Date(snapshot.now * 1000).setHours(0, 0, 0, 0));
+  let todayKey = $derived(new Date(today).toLocaleDateString("sv-SE"));
+  let since = $derived(Number(range) ? (snapshot.now - Number(range)) * 1000 : 0);
+  let models = $derived([...new Set(rows.map((row) => modelGroup(row, splitProviders)).concat(model))].filter(Boolean).sort());
+  let page = $state(0);
+  let preferredSort = $state<RequestLogColumnId>("time");
+  let descending = $state(true);
+  let scroll: HTMLDivElement;
+  let dialog: HTMLDialogElement;
+  let selected = $state.raw<RequestRow | null>(null);
+  let overrides = $state<Record<string, boolean>>(loadColumns());
+  let tableWidth = $state(840);
+  let columns = $derived(resolveRequestLogColumns(overrides, tableWidth));
+  let sort = $derived<RequestLogColumnId>(columns.includes(preferredSort) ? preferredSort : "time");
+  let pinned = $derived(requestLogPinnedStart(columns));
+  let agents = $derived([...new Set(rows.map((r) => r.agent).concat(agent))].filter(Boolean).sort());
+  let filtering = $derived(Boolean(filter || agent || errorsOnly || model || range !== "recent"));
+  let matches = $derived.by(() => {
+    const search = filter.trim().toLowerCase();
+    const result = rows.filter((row) => {
+      if (range === "day" && row.day !== date) return false;
+      if (range === "today" && row.day !== todayKey) return false;
+      if (exactSession && row.session !== exactSession) return false;
+      if (row.time_ms < since || (model && model !== requestModel(row) && model !== modelGroup(row, splitProviders))) return false;
+      if ((agent && row.agent !== agent) || (errorsOnly && !failed(row))) return false;
+      if (!search || exactSession) return true;
+      return [modelGroup(row, splitProviders), row.requested, row.sent, row.actual, row.provider, row.project, row.session, row.effort, row.protocol,
+        statusText(row), agentName(row.agent), fmtTime(row.time_ms / 1000), ...[row.requested, row.sent, row.actual].map(modelName)]
+        .join(" ").toLowerCase().includes(search);
+    });
+    if (sort === "time" && descending && range === "recent") return result;
+    return result.sort((a, b) => {
+      const x = sortValue(a);
+      const y = sortValue(b);
+      if (x == null || y == null) return Number(x == null) - Number(y == null);
+      return descending ? y - x || b.index - a.index : x - y || a.index - b.index;
+    });
+  });
+  let totals = $derived(requestTotals(matches, splitProviders));
+  let last = $derived(Math.max(0, Math.ceil(matches.length / pageSize) - 1));
+  let current = $derived(Math.min(page, last));
+  let shown = $derived(matches.slice(current * pageSize, (current + 1) * pageSize));
+
+  function fmtPreciseCost(cost: number | null) {
+    if (cost == null) return "—";
+    if (cost > 0 && cost < 0.00000001) return "<$0.00000001";
+    return "$" + cost.toFixed(8).replace(/0+$/, "").replace(/[.]$/, "");
+  }
+
+  function sortValue(row: RequestRow) {
+    switch (sort) {
+      case "cost": case "input": case "output": case "cache_write": case "cache_read":
+        return row.usage.messages ? row.usage[sort] : null;
+      case "total": return row.usage.messages ? totalTokens(row.usage) : null;
+      case "hitRate": return hitRatio(row.usage);
+      case "status": return row.status;
+      case "duration_ms": case "first_ms": case "speed": return row[sort];
+      default: return row.time_ms;
+    }
+  }
+
+  function changeSort(id: RequestLogColumnId) {
+    descending = id !== sort || !descending;
+    preferredSort = id;
+    changePage(0);
+  }
+
+  /** 翻页时固定当前快照，恢复实时后返回第一页。 */
+  function changePage(next: number) {
+    if (next && !frozen) frozen = snapshot;
+    page = next;
+    scroll.scrollTop = 0;
+  }
+
+  function togglePause() {
+    if (frozen) {
+      frozen = null;
+      changePage(0);
+    } else {
+      frozen = snapshot;
+    }
+  }
+
+  function resetFilters() {
+    frozen = null;
+    scroll.scrollLeft = 0;
+    filter = "";
+    errorsOnly = false;
+    agent = "";
+    model = "";
+    range = "recent";
+    date = "";
+    exactSession = "";
+    changePage(0);
+  }
+
+  /** 定位指定来源的会话，清除冲突的筛选条件。 */
+  export function filterSession(id: string, source: string) {
+    resetFilters();
+    agent = source;
+    filter = id;
+    exactSession = id;
+    range = "all";
+    dialog.close();
+  }
+
+  /** 从热力图打开某个自然日或所选 Agent 的全部历史。 */
+  export function filterDay(day: string, source: string) {
+    resetFilters();
+    agent = source;
+    date = day;
+    range = day ? "day" : "all";
+    preferredSort = "time";
+    descending = true;
+  }
+
+  function showRequest(row: RequestRow) {
+    selected = row;
+    dialog.showModal();
+  }
+
+  function loadColumns() {
+    try {
+      return JSON.parse(localStorage.getItem("tokenmonitor.columns") ?? "{}") ?? {};
+    } catch {
+      return {};
+    }
+  }
+
+  function updateColumns(next: Record<string, boolean>) {
+    overrides = next;
+    if (!resolveRequestLogColumns(next, tableWidth).includes(preferredSort)) changeSort("time");
+    localStorage.setItem("tokenmonitor.columns", JSON.stringify(next));
+  }
+
+  function duration(ms: number | null, estimated: boolean) {
+    if (ms == null) return "—";
+    const value = ms < 1000 ? ms + " ms" : Number((ms / 1000).toFixed(ms >= 10000 ? 0 : 1)) + " 秒";
+    return (estimated ? "≈" : "") + value;
+  }
+
+</script>
+
+<section class={['ledger', { compact }]} aria-label="本地请求明细">
+  <div class="panel readings summary">
+    <div>
+      <span>{filtering ? '匹配记录' : '最近记录'}</span>
+      <strong>{fmtInt(matches.length)}<small>条</small></strong>
+    </div>
+    <div title={fmtInt(totals.total) + ' Token'}>
+      <span>Token 用量</span>
+      <strong>{formatChineseNumber(totals.total, { decimals: 2 })}</strong>
+    </div>
+    <div title="有计时的响应中，输出 Token 总数除以对应请求的总耗时">
+      <span>平均生成速度</span>
+      <strong>{totals.speed?.toFixed(1) ?? '—'}<small>tok/s</small></strong>
+    </div>
+    <div title="按有计时的请求总耗时折算，包含缓存读写">
+      <span>消耗率</span>
+      <strong>{totals.burn == null ? '—' : formatChineseNumber(Math.round(totals.burn))}<small>tok/min</small></strong>
+    </div>
+    <div class="spend">
+      <button popovertarget="model-spend" title={splitProviders ? "查看各模型按供应商区分的费用" : "查看各模型费用"}>
+        <span>预估费用<Icon name="down" size={13} /></span>
+        <strong>{fmtCost(totals.cost, currency)}</strong>
+      </button>
+      <div class="menu" id="model-spend" popover="auto">
+        <b>已计价 {totals.priced} / {totals.billable} 条用量记录</b>
+        <small>按模型官方单价估算，不含订阅和渠道优惠。</small>
+        {#each totals.top as [name, cost]}
+          <div><span title={name}>{modelName(name)}</span><b>{fmtCost(cost, currency)}</b></div>
+        {:else}当前范围内没有可用价格{/each}
+      </div>
+    </div>
+  </div>
+  <div class="toolbar" class:dated={range === "day"}>
+    <label class="search">
+      <Icon name="search" size={16} />
+      <input type="search" aria-label="搜索请求" placeholder="搜索模型、供应商、项目或会话" bind:value={filter} oninput={() => { exactSession = ''; changePage(0) }} />
+    </label>
+    <select class="agent-filter" aria-label="筛选 Agent" bind:value={agent} onchange={() => changePage(0)}>
+      <option value="">全部 Agent</option>
+      {#each agents as id}<option value={id}>{agentName(id)}</option>{/each}
+    </select>
+    <select class="model-filter" aria-label="筛选模型" bind:value={model} onchange={() => changePage(0)}>
+      <option value="">全部模型</option>
+      {#each models as name}<option value={name}>{modelName(name)}</option>{/each}
+    </select>
+    <select class="range-filter" aria-label="筛选记录时间范围" bind:value={range} onchange={(event) => {
+      if (event.currentTarget.value === 'day' && !date) date = todayKey
+      changePage(0)
+    }}>
+      <option value="recent">最近 500 条</option>
+      <option value="all">全部历史</option>
+      <option value="day">指定日期</option>
+      <option value="600">近 10 分钟</option>
+      <option value="3600">近 1 小时</option>
+      <option value="today">今日</option>
+    </select>
+    {#if range === 'day'}
+      <input class="date" type="date" max={todayKey} aria-label="选择用量日期" bind:value={date} onchange={() => changePage(0)} />
+    {/if}
+    <label class="check"><input type="checkbox" bind:checked={errorsOnly} onchange={() => changePage(0)} />仅异常</label>
+    {#if filtering}<button class="link" onclick={resetFilters}>清除筛选</button>{/if}
+    <div class="presentation">
+      <button class="density" aria-pressed={compact} onclick={() => {
+        compact = !compact
+        localStorage.setItem('tokenmonitor.density', compact ? 'compact' : 'normal')
+      }}>{compact ? '标准行高' : '紧凑行高'}</button>
+      <button class="picker" popovertarget="log-columns"><Icon name="columns" size={16} />显示列<Icon name="down" size={14} /></button>
+    </div>
+    <div class="menu" id="log-columns" popover="auto">
+      <header><b>显示列</b><button class="link" onclick={() => updateColumns({})}>恢复默认</button></header>
+      {#each TOGGLEABLE_REQUEST_LOG_COLUMNS as column}
+        <label class="check"><input type="checkbox" checked={columns.includes(column.id)}
+          onchange={() => updateColumns(setRequestLogColumn(overrides, column.id, !columns.includes(column.id), tableWidth))} />{column.label}</label>
+      {/each}
+    </div>
+  </div>
+  {#if historyError}
+    <div class="banner" role="alert">历史记录读取失败 · {historyError} <button class="link" onclick={() => retry++}>重试</button></div>
+  {:else if pending}
+    <div class="loading" role="status">正在载入历史记录　{fmtInt(loaded)} / {fmtInt(historyCount)}</div>
+  {/if}
+  <div class="scroll" bind:this={scroll} bind:clientWidth={tableWidth} role="region" aria-label="请求表格">
+    <table aria-label="本地请求">
+      <thead><tr>
+        {#each columns as id (id)}
+          <th scope="col" class={['col-' + id, { pinned: pinned.includes(id) }]}
+            aria-sort={sort === id ? (descending ? 'descending' : 'ascending') : undefined}>
+            {#if sortable.has(id)}
+              <button onclick={() => changeSort(id)} title={'按' + labels[id] + '排序'}>
+                {labels[id]}{#if sort === id}<span class="direction">{descending ? '↓' : '↑'}</span>{/if}
+              </button>
+            {:else}{labels[id]}{/if}
+          </th>
+        {/each}
+      </tr></thead>
+      <tbody>
+        {#each shown as row (row.index)}
+          <tr class={{ problem: failed(row) }}>
+            {#each columns as id (id)}
+              <td class={['col-' + id, { pinned: pinned.includes(id) }]}>
+                {#if id === 'time'}
+                  <button class="open" onclick={() => showRequest(row)} title={localDate.format(row.time_ms) + ' · 查看请求详情'}>
+                    {#if !columns.includes('status')}<span class={['result', { failed: failed(row) }]} title={statusText(row)}></span>{/if}
+                    {fmtTime(row.time_ms / 1000)}
+                    {#if row.time_ms < today && (!compact || range !== 'recent')}<small>{day.format(row.time_ms)}</small>{/if}
+                  </button>
+                {:else if id === 'app'}
+                  <div class="agent" title={agentName(row.agent)}><Mark id={row.agent} name={agentName(row.agent)} /><span>{agentName(row.agent)}</span></div>
+                {:else if id === "model"}
+                  {@const name = requestModel(row)}
+                  <div class="model" class:muted={!name} title={name || "会话未提供模型"}>{modelName(name)}</div>
+                  {#if splitProviders && !columns.includes("provider")}
+                    <small class="inline-provider" title={row.provider ?? "未知供应商"}>{row.provider ?? "未知供应商"}</small>
+                  {/if}
+                {:else if id === "total"}
+                  <b title={fmtInt(totalTokens(row.usage))}>{row.usage.messages ? formatChineseNumber(totalTokens(row.usage)) : "—"}</b>
+                {:else if id === 'provider'}
+                  <div class="source" title={row.provider ?? '会话未记录供应商'}>
+                    {row.provider ?? (splitProviders ? '未知供应商' : '—')}
+                  </div>
+                  {#if !compact && (row.protocol || row.project)}
+                    <div class="badges">
+                      {#if row.protocol}<span class="protocol" title="客户端请求协议">{row.protocol}</span>{/if}
+                      {#if row.project}<span title={'项目 · ' + row.project}>{row.project}</span>{/if}
+                    </div>
+                  {/if}
+                {:else if id === 'requested' || id === 'sent' || id === 'actual'}
+                  <div class={['model', { muted: !row[id] }]} title={row[id] ?? '会话未提供' + labels[id]}>{modelName(row[id])}</div>
+                {:else if id === 'effort'}{row.effort ?? '—'}
+                {:else if id === 'input' || id === 'output' || id === 'cache_read' || id === 'cache_write'}
+                  <span class={{ muted: !row.usage[id] }} title={fmtInt(row.usage[id])}>{row.usage.messages ? formatChineseNumber(row.usage[id]) : '—'}</span>
+                {:else if id === 'hitRate'}{hitRate(row.usage)}
+                {:else if id === 'cost'}<span class={{ cost: row.usage.cost != null }} title={row.usage.cost == null ? '暂无可用价格' : '估算费用 · $' + row.usage.cost.toFixed(6)}>{fmtCost(row.usage.cost, currency)}</span>
+                {:else if id === 'duration_ms' || id === 'first_ms'}
+                  <span class={{ slow: id === 'duration_ms' && (row.duration_ms ?? 0) >= 10000,
+                    fast: id === 'duration_ms' && row.duration_ms != null && row.duration_ms < 10000 }}
+                    title={row[id] == null ? '' : row[id] + ' ms'}>{duration(row[id], row.estimated)}</span>
+                {:else if id === 'speed'}
+                  <span title={row.first_ms == null || (row.estimated && row.usage.reasoning > 0) ? '含等待时间的平均生成速度' : '按输出 Token 和首字后时长计算'}>{row.speed == null ? '—' : (row.estimated ? '≈' : '') + Math.round(row.speed) + ' tok/s'}</span>
+                {:else if id === 'status'}
+                  <span class={['result', { failed: failed(row) }]} title={row.status == null ? '会话状态 · ' + activityLabels[row.activity] : 'HTTP ' + row.status}>
+                    {statusText(row)}
+                  </span>
+                {/if}
+              </td>
+            {/each}
+          </tr>
+        {:else}
+          <tr><td colspan={columns.length} class="empty">{pending ? '正在读取本地历史…' : rows.length ? '没有符合筛选条件的请求' : '等待本地会话写入用量记录'}
+            {#if filtering && !pending}<button class="link" onclick={resetFilters}>清除筛选</button>{/if}</td></tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
+  <div class="pager">
+    <span class="hint">点击时间查看详情 · ≈ 估算值 · — 数据不足</span>
+    <button class="link" aria-pressed={!!frozen} onclick={togglePause}>
+      {frozen ? fmtTime(frozen.now) + " 已暂停 · 恢复实时" : "暂停刷新"}
+    </button>
+    <span>{matches.length ? current * pageSize + 1 : 0}–{current * pageSize + shown.length} / {matches.length} 条</span>
+    <button class="step" aria-label="上一页" disabled={current === 0} onclick={() => changePage(current - 1)}><Icon name="left" size={15} /></button>
+    <label class="jump"><input type="number" min="1" max={last + 1} value={current + 1} aria-label="跳至页码"
+      onchange={({ currentTarget }) => {
+        const next = Math.max(0, Math.min(last, Math.floor(Number(currentTarget.value)) - 1))
+        currentTarget.value = String(next + 1)
+        changePage(next)
+      }} /> / {last + 1}</label>
+    <button class="step" aria-label="下一页" disabled={current === last} onclick={() => changePage(current + 1)}><Icon name="right" size={15} /></button>
+  </div>
+</section>
+
+<dialog bind:this={dialog} class:with-usage={!!selected?.usage.messages} aria-label="请求详情" onclose={() => (selected = null)}>
+  {#if selected}
+    <header>
+      <h2>{selected.turn_summary ? '轮次用量汇总' : '请求详情'}</h2>
+      <button class="icon" aria-label="关闭" onclick={() => dialog.close()}><Icon name="close" /></button>
+    </header>
+    <div class="identity">
+      <Mark id={selected.agent} name={agentName(selected.agent)} />
+      <div><b>{agentName(selected.agent)}</b><div class="muted">{localDate.format(selected.time_ms)}</div></div>
+      <span class={['result', { failed: failed(selected) }]}>{statusText(selected)}</span>
+    </div>
+    <dl>
+      {#if selected.turn_summary}<dt>记录来源</dt><dd>Claude Desktop · 按轮次与模型汇总</dd>{/if}
+      <dt>项目</dt><dd>{selected.project ?? '—'}</dd>
+      <dt>会话</dt><dd><button class="link" title="筛选该会话的请求" onclick={() => filterSession(selected!.session, selected!.agent)}>{selected.session}</button></dd>
+      <dt>供应商</dt><dd>{selected.provider ?? '—'}</dd>
+      {#if selected.protocol}<dt>请求协议</dt><dd>{selected.protocol}</dd>{/if}
+      {#each modelRoute(selected) as stage}
+        <dt>{stage.label}</dt><dd>{stage.model}</dd>
+      {:else}
+        <dt>模型</dt><dd>—</dd>
+      {/each}
+      {#if selected.effort}<dt>推理强度</dt><dd>{selected.effort}</dd>{/if}
+    </dl>
+    {#if selected.usage.messages}
+      <dl>
+        <dt>总 Token</dt><dd>{fmtInt(totalTokens(selected.usage))}</dd>
+        <dt>输入 / 输出</dt><dd>{fmtInt(selected.usage.input)} / {fmtInt(selected.usage.output)}</dd>
+        <dt>其中推理</dt><dd>{fmtInt(selected.usage.reasoning)}</dd>
+        <dt>缓存写入 / 读取</dt><dd>{fmtInt(selected.usage.cache_write)} / {fmtInt(selected.usage.cache_read)}</dd>
+        <dt>缓存命中率</dt><dd>{hitRate(selected.usage)}</dd>
+        <dt>预估费用</dt><dd class="cost">{selected.usage.cost == null ? "未计价" : fmtCost(selected.usage.cost, currency)}</dd>
+      </dl>
+      {#if selected.rate}
+        {@const rate = selected.rate}
+        {@const symbol = rate.cny ? "¥" : "$"}
+        {@const long = selected.long_write ?? 0}
+        {@const openai = requestModel(selected).startsWith("gpt-")}
+        <details class="pricing">
+          <summary>官方单价 · {tiers[rate.tier]}{rate.fast ? " · 快速模式" : ""}</summary>
+          <dl>
+            {#if requestModel(selected) !== (selected.actual ?? selected.sent ?? selected.requested)}
+              <dt>计费模型</dt><dd>{requestModel(selected)}</dd>
+            {/if}
+            <dt>每百万 Token</dt><dd>{rate.cny ? "人民币" : "美元"}</dd>
+            <dt>输入 / 输出</dt><dd>{symbol}{rate.input} / {symbol}{rate.output}</dd>
+            <dt>缓存读取</dt><dd>{symbol}{rate.read}</dd>
+            {#if selected.usage.cache_write > long}
+              <dt>缓存写入{rate.write === rate.long_write ? "" : openai ? " 30 分钟" : " 5 分钟"}</dt><dd>{symbol}{rate.write} · {fmtInt(selected.usage.cache_write - long)} Token</dd>
+            {/if}
+            {#if long}
+              <dt>缓存写入 {openai ? 12 : 1} 小时</dt><dd>{symbol}{rate.long_write} · {fmtInt(long)} Token</dd>
+            {/if}
+            <dt>{rate.cny ? "折合美元" : "美元小计"}</dt><dd>{rate.cny ? "约 " : ""}{fmtPreciseCost(selected.usage.cost)}</dd>
+          </dl>
+        </details>
+      {:else if selected.usage.cost == null}
+        <p class="unpriced">未匹配到官方单价。此记录只计入用量。</p>
+      {/if}
+    {/if}
+    <div class="latency">
+      {#if selected.first_ms != null && selected.duration_ms}
+        <div class="timing">
+          <div class="track"><span style:width={100 * selected.first_ms / selected.duration_ms + '%'}></span></div>
+          <div class="legend"><span>首字等待 {duration(selected.first_ms, selected.estimated)}</span>
+            <span>首字后 {duration(selected.duration_ms - selected.first_ms, selected.estimated)}</span></div>
+        </div>
+      {/if}
+      <dl>
+        {#if selected.first_ms == null || !selected.duration_ms}<dt>首字耗时</dt><dd>{duration(selected.first_ms, selected.estimated)}</dd>{/if}
+        <dt>总耗时</dt><dd>{duration(selected.duration_ms, selected.estimated)}</dd>
+        <dt>输出速度</dt><dd>{selected.speed == null ? '—' : (selected.estimated ? '≈' : '') + selected.speed.toFixed(2) + ' tok/s'}</dd>
+        <dt>HTTP 状态</dt><dd>{selected.status ?? '会话未记录'}</dd>
+      </dl>
+    </div>
+  {/if}
+</dialog>
+
+<style>
+  .ledger { display: flex; flex-direction: column; min-width: 0; height: 100%; font-size: 13px }
+  .summary { --number: clamp(17px, 1.4vw, 21px); flex-shrink: 0 }
+  .summary .spend button { width: 100% }
+  .spend button { text-align: left; anchor-name: --spend }
+  .spend strong, .cost { color: var(--ink) }
+  .spend button:hover span, .link, .open:hover, .direction { color: var(--accent) }
+  .toolbar, .check, .picker, .search, .pager, .agent, .step, header, .identity { display: flex; align-items: center; gap: 10px }
+  .toolbar { flex-wrap: wrap; padding: 9px 0; gap: 7px; color: var(--secondary); font-size: var(--label) }
+  .presentation { margin-left: auto; display: flex; gap: 8px; white-space: nowrap }
+  .search, select, .date, .picker, .step, .density, .jump input { background: var(--paper); border: 1px solid var(--line); border-radius: var(--tabbar-radius); padding: 0 10px; font: inherit; cursor: var(--cursor-action); color: var(--secondary); height: 29px }
+  .jump input { width: 62px; padding: 0 5px; text-align: center; height: 28px }
+  .loading { padding-bottom: 8px; color: var(--accent) }
+  select { text-overflow: ellipsis }
+  .model-filter { width: clamp(124px, 13vw, 200px) }
+  .agent-filter { width: clamp(118px, 11vw, 164px) }
+  .range-filter { width: 112px }
+  .date { max-width: 145px }
+  .density:hover, .density[aria-pressed="true"] { color: var(--accent); background: var(--soft); border-color: color-mix(in srgb, var(--accent) 36%, var(--line)) }
+  .picker { anchor-name: --columns; gap: 7px; white-space: nowrap }
+  .search { flex: 1 1 169px; max-width: clamp(248px, 23vw, 390px); cursor: text; color: var(--muted) }
+  .search input { width: 100%; min-width: 0; font: inherit; outline: none; color: var(--ink); background: transparent; border: 0 }
+  .search input::placeholder { color: var(--muted) }
+  .search:focus-within { border-color: var(--accent) }
+  .picker:hover, .step:enabled:hover, select:hover { color: var(--ink); border-color: var(--muted) }
+  .check { gap: 7px; cursor: pointer; white-space: nowrap }
+  .check input { margin: 0; accent-color: var(--accent); cursor: pointer; width: 14px; height: 14px }
+  .link { white-space: nowrap }
+  .link:hover { text-decoration: underline }
+  .menu, dialog { color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: var(--tide-radius); padding: 14px; box-shadow: 0 8px 28px #07152924 }
+  .menu { position: fixed; inset: 25% 2vw auto auto; top: calc(anchor(bottom) + 7px); right: anchor(right); margin: 0; max-height: 55vh; overflow: auto; font-size: 13px; width: 300px }
+  .menu:popover-open { display: grid; gap: 9px; position-try-fallbacks: flip-block }
+  #log-columns { position-anchor: --columns; grid-template-columns: 1fr 1fr }
+  #log-columns header { grid-column: 1 / -1; padding-bottom: 10px; border-bottom: 1px solid var(--line) }
+  #model-spend { position-anchor: --spend; width: min(385px, 80vw) }
+  #model-spend small, .unpriced { color: var(--secondary); font-size: 12px }
+  .inline-provider { display: block; max-width: 145px; overflow: hidden; text-overflow: ellipsis }
+  .pricing { border-top: 1px solid var(--line); font-variant-numeric: tabular-nums }
+  .pricing summary { cursor: var(--cursor-action); color: var(--accent); padding: 10px 0; font-weight: 500 }
+  .pricing dl { background: var(--soft); border: 0; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px }
+  #model-spend div, header { display: flex; justify-content: space-between; gap: 12px }
+  #model-spend span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+  .scroll { flex: 1; min-height: 130px; background: var(--paper); overflow: auto; border: 1px solid var(--line); border-radius: var(--tide-radius); scrollbar-color: var(--muted) transparent; scrollbar-width: thin }
+  table { min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: clamp(12px, .87vw, 13px); --time-width: 93px }
+  th, td { padding: 0 clamp(6px, .6vw, 11px); text-align: right; background: var(--paper); border-bottom: 1px solid color-mix(in srgb, var(--line) 80%, transparent) }
+  th { z-index: 3; position: sticky; top: 0; height: 32px; font-size: 12px; color: var(--secondary); font-weight: 500; background: var(--subtle) }
+  th button { height: 100% }
+  th[aria-sort] button { color: var(--accent); font-weight: 600 }
+  .direction { padding-left: 4px }
+  th button:hover { color: var(--ink) }
+  td { height: 39px }
+  td.empty { text-align: center; height: 160px }
+  .empty button { margin-left: 12px }
+  tr:hover td, tr:focus-within td { background: var(--soft) }
+  .pinned { position: sticky; left: 0; z-index: 1 }
+  th.pinned { z-index: 4 }
+  .col-time, .col-app, .col-model, .col-requested, .col-sent, .col-actual, .col-provider, .col-effort { text-align: left }
+  .col-time { width: var(--time-width); min-width: var(--time-width); max-width: var(--time-width); padding-left: 15px; color: var(--secondary) }
+  .col-app { left: var(--time-width) }
+  .col-total b { font-weight: 600 }
+  .col-app.pinned { box-shadow: 1px 0 var(--line) }
+  .open { text-align: left }
+  .compact .open small { font-size: 10px; line-height: 1.15 }
+  .open:hover { text-decoration: underline; text-underline-offset: 3px }
+  .problem td:first-child { box-shadow: inset 3px 0 var(--red) }
+  .compact td { height: 31px }
+  .compact td.empty { height: 160px }
+  .badges { display: flex; align-items: center; gap: 4px; margin-top: 2px; max-width: 11em }
+  .badges span { font-size: 11px; color: var(--secondary); padding: 0 5px; background: var(--soft); border-radius: 4px; overflow: hidden; text-overflow: ellipsis }
+  .badges .protocol { color: var(--accent); background: var(--wash); flex: none }
+  .timing { padding: 14px 0 0; border-top: 1px solid var(--line) }
+  .timing + dl { border: 0 }
+  .track { border-radius: 6px; background: var(--green); overflow: hidden; height: 6px }
+  .track span { display: block; height: 100%; background: var(--accent) }
+  .legend { display: flex; justify-content: space-between; font-size: 12px; margin-top: 8px; color: var(--green) }
+  .legend span:first-child { color: var(--accent) }
+  .col-status { padding-right: 14px }
+  .model, .source, td small { display: block; max-width: clamp(100px, 9vw, 165px); text-overflow: ellipsis; overflow: hidden }
+  .agent { gap: 8px }
+  .agent span { text-overflow: ellipsis; overflow: hidden }
+  .agent :global(.mark) { width: 18px; height: 18px; border-radius: 5px; font-size: 12px }
+  .agent :global(.mark svg) { width: 18px; height: 18px; border-radius: 5px }
+  .col-provider, .col-sent, .col-actual, .col-status { color: var(--secondary) }
+  td small { margin-top: 2px; color: var(--muted); font-size: .88em }
+  .slow { color: var(--amber) }
+  .slow, .fast { font-weight: 550 }
+  .result::before { content: ''; display: inline-block; vertical-align: 2px; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; background: var(--green) }
+  .failed { color: var(--red) }
+  .failed::before { background: currentColor }
+  .pager { justify-content: flex-end; padding-top: 7px; font-size: 12px; color: var(--secondary); gap: 14px }
+  .pager .hint { margin-right: auto; color: var(--muted) }
+  .step { height: 28px; padding: 0 7px; border-radius: 6px }
+  .pager .link[aria-pressed=true] { color: var(--amber) }
+  dialog {
+    margin: auto; width: min(460px, 94vw); max-height: 92vh; padding: 12px 20px;
+    font-size: 13px; overflow: auto; scrollbar-width: thin; overscroll-behavior: contain;
+  }
+  @media (min-width: 780px) {
+    dialog.with-usage[open] {
+      display: grid; width: min(740px, 92vw); gap: 0 24px;
+      grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    }
+    .with-usage > header, .with-usage .identity { grid-column: 1 / -1 }
+    .with-usage .pricing, .with-usage .unpriced { grid-area: 4 / 2 }
+    .with-usage .latency { grid-area: 4 / 1 }
+    .with-usage > dl { grid-template-columns: 96px minmax(0, 1fr); align-content: start }
+    .with-usage .unpriced { padding: 12px 0; border-top: 1px solid var(--line) }
+  }
+  @media (max-height: 700px) {
+    dialog dl { padding-block: 9px; row-gap: 5px }
+    dialog .identity { padding-block: 6px }
+  }
+  dialog::backdrop { background: #09091275 }
+  dialog > header { position: sticky; top: -12px; padding: 3px 0; background: var(--paper); z-index: 1 }
+  h2 { font-size: var(--fs-title); margin: 0 }
+  .identity { padding: 10px 0 }
+  .identity .result { margin-left: auto }
+  dl { display: grid; grid-template-columns: 112px minmax(0, 1fr); margin: 0; padding: 12px 0; row-gap: 7px; border-top: 1px solid var(--line) }
+  dt { color: var(--secondary) }
+  dd { margin: 0; overflow-wrap: anywhere }
+  dd .link { max-width: 100%; white-space: normal; text-align: left; overflow-wrap: anywhere }
+  @container monitor (max-width: 1030px) {
+    .toolbar { gap: 6px; padding: 8px 0 }
+    .toolbar select, .density, .picker { padding-inline: 6px }
+    .pager { gap: 10px; font-size: 12px }
+    .dated .search { flex-basis: 210px }
+  }
+  @container monitor (max-width: 885px) {
+    .summary { --number: 17px }
+    table { --time-width: 83px }
+    .agent { max-width: 114px; gap: 5px; overflow: hidden }
+    .model { max-width: 115px }
+    td, th { padding-inline: 5px }
+    .col-time { padding-left: 10px }
+    .search { flex-basis: 150px }
+    .toolbar { font-size: 12px }
+    .agent-filter { width: 108px }
+    .range-filter { width: 103px }
+    .picker { gap: 4px }
+    .hint { display: none }
+    .pager .link { margin-right: auto }
+  }
+  @media (max-height: 680px) {
+    .summary { padding-block: 10px }
+    .toolbar { padding-block: 8px }
+    .pager { padding-top: 8px }
+  }
+</style>

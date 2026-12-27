@@ -1,0 +1,283 @@
+import CNY_RATE from "../../../src-tauri/src/monitor/cnyRate.json";
+
+export type Usage = {
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+  reasoning: number;
+  messages: number;
+  cost: number | null;
+};
+
+export type ModelUsage = {
+  model: string;
+  provider?: string | null;
+  agents: string[];
+  hour: Usage;
+  today: Usage;
+  all: Usage;
+  cache_hit_rate: number | null;
+};
+
+export type ProcessInfo = {
+  pid: number;
+  parent_pid: number | null;
+  child_count: number;
+  started_at: number;
+  cpu_percent: number | null;
+  memory_bytes: number;
+  tcp_connections: number | null;
+};
+
+export type Timing = { samples: number; estimated?: number; mean_ms: number | null; };
+
+export type PerformanceRow = {
+  agent: string;
+  model: string;
+  provider: string | null;
+  throughput: number;
+  cost_per_minute: number | null;
+  latency: Timing;
+  first_token: Timing;
+  turn: Timing;
+  successes: number;
+  prior_cost_per_minute: number | null;
+  cost_spike: boolean;
+  outcomes: number;
+  success_rate: number | null;
+  errors: number;
+  slow: number;
+  retries: number;
+  limited: number;
+  timeouts: number;
+};
+
+export const activityLabels = {
+  active: "有活动", working: "处理中", tool: "工具调用", waiting: "等待确认",
+  completed: "本轮完成", interrupted: "已中断", retry: "重试中", limited: "已限流",
+  timeout: "超时", error: "出错", quiet: "长时间无更新", idle: "空闲",
+};
+
+export type UsageSample = {
+  ts: number;
+  output: number;
+  input_total: number;
+  cache_read: number;
+};
+
+export type AgentSnapshot = {
+  minute: Usage;
+  samples: UsageSample[];
+  process_details: ProcessInfo[];
+  trend?: TrendBucket[];
+  id: string;
+  name: string;
+  /** 是否有 token 用量解析器；false 表示目前只有进程识别。 */
+  parser: boolean;
+  running: boolean;
+  processes: number;
+  sessions: number;
+  throughput: number;
+  last_activity: number | null;
+  today: Usage;
+  hour: Usage;
+  all: Usage;
+  models: ModelUsage[];
+  alerts: string[];
+};
+
+export type SessionSnapshot = {
+  minute: Usage;
+  last_request?: RequestRow | null;
+  context?: { used: number; limit: number; } | null;
+  has_requests?: boolean;
+  activity: keyof typeof activityLabels;
+  first_activity: number;
+  pid: number | null;
+  provider: string | null;
+  throughput: number;
+  latency_ms: number | null;
+  first_token_ms: number | null;
+  turn_ms: number | null;
+  id: string;
+  agent: string;
+  model: string | null;
+  project: string | null;
+  last_activity: number;
+  today: Usage;
+};
+
+export type TrendBucket = {
+  minute: number;
+  output_tokens: number;
+  throughput: number;
+  sessions: number;
+};
+
+/** 本地会话中的单次模型响应。 */
+export type RequestRow = {
+  index: number;
+  model?: string;
+  long_write?: number;
+  rate?: {
+    input: number;
+    output: number;
+    read: number;
+    write: number;
+    long_write: number;
+    cny: boolean;
+    fast: boolean;
+    tier: "standard" | "long" | "peak" | "off_peak";
+  };
+  day: string;
+  turn_summary?: boolean;
+  time_ms: number;
+  protocol: string | null;
+  agent: string;
+  session: string;
+  project: string | null;
+  requested: string | null;
+  sent: string | null;
+  actual: string | null;
+  provider: string | null;
+  effort: string | null;
+  usage: Usage;
+  first_ms: number | null;
+  duration_ms: number | null;
+  estimated: boolean;
+  speed: number | null;
+  status: number | null;
+  activity: keyof typeof activityLabels;
+};
+
+export type DailyUsage = {
+  day: string;
+  agent: string;
+  sessions: number;
+  usage: Usage;
+};
+
+export type Snapshot = {
+  history_count: number;
+  daily: DailyUsage[];
+  requests: RequestRow[];
+  now: number;
+  totals: {
+    running_agents: number;
+    processes: number;
+    sessions: number;
+    throughput: number;
+    today: Usage;
+    hour: Usage;
+    all: Usage;
+    cache_hit_rate: number | null;
+  };
+  agents: AgentSnapshot[];
+  models: ModelUsage[];
+  active_sessions: SessionSnapshot[];
+  inactive_sessions: SessionSnapshot[];
+  performance: PerformanceRow[];
+  trend: TrendBucket[];
+  warnings: string[];
+  backfill: { done: boolean; total: number; remaining: number; };
+};
+
+export const AGENT_NAMES: Record<string, string> = {
+  "claude-code": "Claude Code",
+  "claude-desktop": "Claude Desktop",
+  codex: "Codex",
+  kimi: "Kimi Code",
+  gemini: "Gemini CLI",
+  cursor: "Cursor",
+  pi: "Pi",
+  "pi-desktop": "Pi Desktop",
+  minimax: "MiniMax Code",
+  dsh: "DeepSeek Harness",
+  antigravity: "Antigravity",
+  copilot: "GitHub Copilot",
+  "qoder-cn": "Qoder CN",
+  t3: "T3 Code",
+  mimocode: "Xiaomi MiMo",
+};
+
+/** 读取本机来源的展示名，兼容新加入的 Agent。 */
+export function agentName(id: string): string {
+  return AGENT_NAMES[id] ?? id;
+}
+
+/** 输入、输出和缓存读写按互斥项相加，推理已计入输出。 */
+export function totalTokens(usage: Usage): number {
+  return usage.input + usage.output + usage.cache_read + usage.cache_write;
+}
+
+/** 在窄列中按千、百万、十亿缩写数量。 */
+export function fmtCompact(n: number): string {
+  if (n >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
+  return String(Math.round(n));
+}
+
+const integerFormat = new Intl.NumberFormat("zh-CN");
+
+/** 按中文地区规则添加千分位。 */
+export function fmtInt(n: number): string {
+  return integerFormat.format(Math.round(n));
+}
+
+export { CNY_RATE };
+
+export type Currency = "USD" | "CNY";
+
+/** 按同一参考汇率展示各视图的美元费用。 */
+export function fmtCost(cost: number | null, currency: Currency): string {
+  if (cost == null) return "—";
+  const amount = currency === "CNY" ? cost * CNY_RATE : cost;
+  const symbol = currency === "CNY" ? "¥" : "$";
+  if (amount > 0 && amount < 0.000005) return "<" + symbol + "0.00001";
+  return symbol + amount.toFixed(amount > 0 && amount < 0.001 ? 5 : 3);
+}
+
+/** 将 0 至 1 的比例换算为百分比。 */
+export function fmtPercent(rate: number | null): string {
+  if (rate == null) return "—";
+  return `${(rate * 100).toFixed(1)}%`;
+}
+
+/** 以采样时间为基准展示距离上次活动的时长。 */
+export function fmtAgo(ts: number, now: number): string {
+  const seconds = Math.max(0, now - ts);
+  if (seconds < 60) return `${seconds} 秒前`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟前`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)} 小时前`;
+  return `${Math.floor(seconds / 86400)} 天前`;
+}
+
+const localClock = new Intl.DateTimeFormat("zh-CN", {
+  hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+});
+
+/** 按本地时区显示以秒为单位的 Unix 时间戳。 */
+export function fmtTime(ts: number): string {
+  return localClock.format(ts * 1000);
+}
+
+/** 将日志记录的毫秒耗时转换成易读单位。 */
+export function fmtLatency(ms: number | null): string {
+  if (ms == null) return "—";
+  return ms < 1000 ? Math.round(ms) + " ms" : (ms / 1000).toFixed(2) + " s";
+}
+
+/** 将运行时长按秒、分或小时显示。 */
+export function fmtDuration(seconds: number): string {
+  if (seconds < 60) return Math.max(0, seconds) + " 秒";
+  if (seconds < 3600) return Math.floor(seconds / 60) + " 分 " + seconds % 60 + " 秒";
+  return Math.floor(seconds / 3600) + " 小时 " + Math.floor(seconds % 3600 / 60) + " 分";
+}
+
+/** 按二进制单位显示进程常驻内存。 */
+export function fmtMemory(bytes: number): string {
+  const mib = bytes / 1048576;
+  return mib < 1024 ? mib.toFixed(1) + " MiB" : (mib / 1024).toFixed(2) + " GiB";
+}

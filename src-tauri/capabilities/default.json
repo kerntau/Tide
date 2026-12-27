@@ -1,0 +1,17 @@
+{
+  "$schema": "https://raw.githubusercontent.com/tauri-apps/tauri/refs/heads/v2/crates/tauri-utils/schema/capability.json",
+  "identifier": "default",
+  "description": "Tide 主窗口与悬浮球使用的本地窗口操作",
+  "windows": [
+    "main",
+    "float-ball"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-outer-position",
+    "core:window:allow-scale-factor",
+    "core:window:allow-current-monitor",
+    "core:window:allow-set-background-color",
+    "core:window:allow-set-theme"
+  ]
+}

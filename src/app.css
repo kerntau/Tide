@@ -1,0 +1,851 @@
+/* ── Registered custom properties (enables color interpolation for transitions) ── */
+@property --provider-bg {
+  syntax: '<color>';
+  initial-value: transparent;
+  inherits: true;
+}
+
+/* Fade lengths of the glass-mode scroll edges (App.svelte .app-scroll). */
+@property --fade-top {
+  syntax: '<length>';
+  initial-value: 0px;
+  inherits: false;
+}
+@property --fade-bottom {
+  syntax: '<length>';
+  initial-value: 0px;
+  inherits: false;
+}
+
+/* ── Typography ── */
+/* One UI face (SF Pro / PingFang on macOS, Segoe UI / Microsoft YaHei on
+   Windows) and one size scale. Display Size scales text through --text-scale
+   (and the window width); the webview is never zoomed, so borders, padding and
+   controls keep their size. */
+:root {
+  --text-scale: 1.1;
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  --fs-fine: calc(8px * var(--text-scale));     /* axis ticks, badges, fine print */
+  --fs-small: calc(9px * var(--text-scale));    /* secondary facts, sublabels */
+  --fs-label: calc(10px * var(--text-scale));   /* labels, rows, control text */
+  --fs-body: calc(11px * var(--text-scale));    /* primary rows, titles in cards */
+  --fs-strong: calc(12px * var(--text-scale));  /* screen titles */
+  --fs-value: calc(13px * var(--text-scale));   /* headline numbers */
+  --fs-title: calc(14px * var(--text-scale));   /* large titles */
+  --fs-display: calc(18px * var(--text-scale)); /* onboarding headings */
+  --fs-hero: calc(22px * var(--text-scale));    /* onboarding hero */
+}
+
+:root[data-theme] {
+  --font-ui: var(--tide-font);
+  --bg: light-dark(#f5f7fa, #11141a);
+  --surface: var(--tide-panel);
+  --surface-2: var(--tide-well);
+  --surface-hover: color-mix(in srgb, var(--t1) 5%, transparent);
+  --border: var(--tide-line);
+  --border-subtle: color-mix(in srgb, var(--t1) 6%, transparent);
+  --t1: var(--tide-ink);
+  --t2: var(--tide-secondary);
+  --t3: var(--tide-muted);
+  --t4: light-dark(#777780, #909098);
+  --control-on: var(--tide);
+  --switch-knob: var(--tide-on);
+  --ch-plus: var(--tide);
+  --focus-ring: 2px solid var(--tide);
+  --tabbar-radius: 7px;
+  --tabbar-thumb-radius: 5px;
+  --seg-radius: 7px;
+  --seg-btn-radius: 6px;
+}
+
+/* ── Unified timing system ── */
+/* Three duration tiers + one easing curve = consistent "material feel".
+   Every interactive transition should use one of these. */
+:root {
+  --t-fast: 120ms;       /* hover, active, micro-feedback */
+  --t-normal: 170ms;     /* state changes, toggles, reveals */
+  --t-slow: 230ms;       /* entrance animations, layout shifts */
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);          /* decelerate — for entrances */
+}
+
+/* ── Controls ── */
+/* Tab bars (.tabbar), segmented choices (SegmentedControl) and switches
+   (ToggleSwitch) take their look from these tokens. Restyle them here, not in
+   the components. Glass mode overrides the tokens below, so the components
+   carry no glass rules of their own. */
+:root {
+  /* Tab bars: provider tabs, time tabs. */
+  --tabbar-radius: 6px;
+  --tabbar-inset: 2.5px;                   /* gap around the sliding thumb */
+  --tabbar-track: var(--surface-2);
+  --tabbar-thumb: var(--accent-soft, rgba(255,255,255,0.07)); /* follows Brand Theming */
+  --tabbar-thumb-radius: 5px;
+  /* Segmented choices in Settings. */
+  --seg-radius: 5px;
+  --seg-btn-radius: 4px;
+  --seg-pad: 3px 7px;
+  --seg-track: var(--surface-2);
+  --seg-hover: var(--surface-hover);
+  --seg-selected: var(--surface-hover);
+  /* Switches. */
+  --switch-w: 32px;
+  --switch-h: 20px;
+  --switch-inset: 2px;                     /* gap around the knob */
+  --switch-track: rgba(120,120,128,0.32);  /* off */
+  --switch-hover: rgba(120,120,128,0.12);  /* hover ring */
+  --switch-on-mix: 100%;                   /* how much of the on colour shows */
+  --switch-knob: #fff;
+  --switch-knob-shadow: 0 1px 3px rgba(0,0,0,0.2);
+  --control-on: #34C759;                   /* switch on; a switch can pass its own */
+  /* Glass: blur and top highlight behind tracks; none outside glass mode. */
+  --control-blur: none;
+  --control-edge: none;
+  --switch-edge: none;
+  --btn-h: 22px;                           /* text buttons (.btn) */
+  --btn-pad-x: 8px;
+  --btn-radius: 6px;
+  --row-min-h: 34px;                       /* every settings row, collapsible or not */
+  --status-dot: 5px;
+  /* Clickable things. macOS keeps the arrow below. */
+  --cursor-action: pointer;
+  --focus-ring: 2px solid var(--t2);
+  --surface-press: color-mix(in srgb, var(--t1) 9%, transparent);
+}
+
+/* ── macOS: read as a native panel, not a web page ──
+   Native controls keep the arrow cursor and draw the system focus ring in the
+   user's accent colour. The window rim is a 0.5px dark edge with a 0.5px light
+   highlight just inside it, as NSPopover and menu-bar extras draw; the shadow
+   around it is the system window shadow (enabled in lib.rs). */
+:root[data-platform="macos"] {
+  --cursor-action: default;
+  --focus-ring: auto 1px -webkit-focus-ring-color;
+  /* Dark outer edge, a faint light line inside it, and a soft glow that fades
+     in from the top and bottom edges, as the system menus draw their glass
+     lip. A single crisp line reads as a CSS border. */
+  --window-rim: inset 0 0 0 0.5px rgba(0,0,0,0.55), inset 0 0 0 1px rgba(255,255,255,0.09),
+    inset 0 3px 4px -2px rgba(255,255,255,0.16), inset 0 -3px 5px -2px rgba(255,255,255,0.08);
+}
+/* Glass on macOS is the system menu material, as the Battery and Wi-Fi menus
+   draw it. The dark menu material in a webview window comes out a step darker
+   than the system's own menus, so lift it slightly rather than tint it. */
+:root:root[data-platform="macos"][data-glass="true"] {
+  --surface: rgba(255,255,255,0.03);
+}
+:root:root[data-platform="macos"][data-glass="true"][data-theme="light"] {
+  --surface: transparent;
+}
+@media (prefers-color-scheme: light) {
+  :root:root[data-platform="macos"][data-glass="true"]:not([data-theme]) {
+    --surface: transparent;
+  }
+}
+:root[data-platform="macos"][data-theme="light"] {
+  --window-rim: inset 0 0 0 0.5px rgba(0,0,0,0.16), inset 0 0 0 1px rgba(255,255,255,0.6);
+}
+@media (prefers-color-scheme: light) {
+  :root[data-platform="macos"]:not([data-theme]) {
+    --window-rim: inset 0 0 0 0.5px rgba(0,0,0,0.16), inset 0 0 0 1px rgba(255,255,255,0.6);
+  }
+}
+/* On top of everything (sticky headers paint over #app's own shadow), and
+   never in the way of the pointer. */
+:root[data-platform="macos"]::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  border-radius: 14px;
+  box-shadow: var(--window-rim);
+  pointer-events: none;
+  z-index: 2147483647;
+}
+
+:root[data-glass="true"] {
+  --control-blur: blur(20px) saturate(1.8);
+  --control-edge: inset 0 0.5px 0 rgba(255,255,255,0.12);
+  --tabbar-track: rgba(255,255,255,0.07);
+  --tabbar-thumb: rgba(255,255,255,0.14);
+  --seg-track: rgba(255,255,255,0.07);
+  --seg-hover: rgba(255,255,255,0.06);
+  --seg-selected: rgba(255,255,255,0.14);
+  --switch-track: rgba(255,255,255,0.10);
+  --switch-edge: inset 0 0.5px 0 rgba(255,255,255,0.15);
+  --switch-hover: rgba(255,255,255,0.06);
+  --switch-on-mix: 60%;
+  --switch-knob: rgba(255,255,255,0.85);
+  --switch-knob-shadow: 0 0.5px 2px rgba(0,0,0,0.15);
+}
+:root[data-glass="true"][data-theme="light"] {
+  --control-edge: inset 0 0.5px 0 rgba(255,255,255,0.4);
+  --tabbar-track: rgba(0,0,0,0.04);
+  --tabbar-thumb: rgba(255,255,255,0.45);
+  --seg-track: rgba(0,0,0,0.04);
+  --seg-hover: rgba(0,0,0,0.03);
+  --seg-selected: rgba(255,255,255,0.45);
+  --switch-track: rgba(0,0,0,0.06);
+  --switch-edge: inset 0 0.5px 0 rgba(255,255,255,0.5);
+  --switch-on-mix: 55%;
+}
+
+/* ── Sub-views (Settings, Calendar, Devices) ── */
+/* They fill the window the main view sized, so switching views keeps the
+   popover the same size; 460px is the floor when the main view is short.
+   The window sizes to the measured content, and 100vh is that window, so the
+   size holds steady instead of feeding back. */
+:root {
+  --subview-h: max(460px, 100vh);
+}
+
+/* ── Dark theme (default) ── */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0C0C0E;
+  --surface: #141416;
+  --surface-2: rgba(255,255,255,0.028);
+  --surface-hover: rgba(255,255,255,0.04);
+  --border: rgba(255,255,255,0.055);
+  --border-subtle: rgba(255,255,255,0.035);
+
+  --t1: rgba(255,255,255,0.93);
+  --t2: rgba(255,255,255,0.65);
+  --t3: rgba(255,255,255,0.5);
+  --t4: rgba(255,255,255,0.4);
+
+  --splash-disc: rgba(255,255,255,0.93);
+  --splash-eye: #111113;
+
+  /* Composition palette — distinct muted hues, dodging provider accents
+     (warm terracotta = Claude, cool blue = Codex) to avoid signalling
+     status. Saturation kept low so the bar reads as a unit, not a stripe
+     of marker pens. */
+  --comp-code: #6FA98C;
+  --comp-docs: #C8A977;
+  --comp-config: #8C8AB8;
+  --comp-other: rgba(255,255,255,0.28);
+
+  --ch-plus: #5cb87a;
+  --ch-minus: #d06868;
+
+  --scope-main: rgba(255,255,255,0.35);
+  --scope-sub: rgba(255,255,255,0.18);
+}
+
+/* ── Light theme ── */
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #F5F5F7;
+  --surface: #FFFFFF;
+  --surface-2: rgba(0,0,0,0.04);
+  --surface-hover: rgba(0,0,0,0.065);
+  --border: rgba(0,0,0,0.11);
+  --border-subtle: rgba(0,0,0,0.07);
+
+  --t1: rgba(0,0,0,0.82);
+  --t2: rgba(0,0,0,0.55);
+  --t3: rgba(0,0,0,0.5);
+  --t4: rgba(0,0,0,0.4);
+
+  --splash-disc: rgba(0,0,0,0.85);
+  --splash-eye: #F5F5F7;
+
+  --comp-code: #4F8A6E;
+  --comp-docs: #8C7A4E;
+  --comp-config: #6B6AA0;
+  --comp-other: rgba(0,0,0,0.28);
+
+  --ch-plus: #1a8a42;
+  --ch-minus: #c03030;
+
+  --scope-main: rgba(0,0,0,0.30);
+  --scope-sub: rgba(0,0,0,0.15);
+}
+
+/* ── Accent defaults (neutral — no provider selected) ── */
+:root {
+  --accent: var(--t2);
+  --accent-soft: rgba(255,255,255,0.06);
+  --provider-bg: transparent;
+  transition: --provider-bg 0.5s ease;
+}
+[data-theme="light"] {
+  --accent-soft: rgba(0,0,0,0.04);
+}
+
+/* ── Provider: Claude (warm terracotta) ── */
+[data-provider="claude"] {
+  /* dark mode default — vivid against near-black */
+  --accent: #E8784A;
+  --accent-soft: rgba(232,120,74,0.12);
+  --provider-bg: rgba(232,120,74,0.04);
+}
+[data-theme="light"][data-provider="claude"] {
+  /* light mode — pull back saturation so it doesn't burn on white */
+  --accent: #C85E2A;
+  --accent-soft: rgba(200,94,42,0.14);
+  --provider-bg: rgba(200,94,42,0.05);
+}
+
+/* ── Provider: Codex (cool blue) ── */
+[data-provider="codex"] {
+  /* dark mode default — bright cornflower blue */
+  --accent: #52A8DC;
+  --accent-soft: rgba(82,168,220,0.12);
+  --provider-bg: rgba(82,168,220,0.04);
+}
+[data-theme="light"][data-provider="codex"] {
+  /* light mode — deeper so it reads on white */
+  --accent: #2E7EB5;
+  --accent-soft: rgba(46,126,181,0.14);
+  --provider-bg: rgba(46,126,181,0.05);
+}
+
+/* ── Provider: Cursor (indigo) ── */
+[data-provider="cursor"] {
+  --accent: #6C7BDB;
+  --accent-soft: rgba(108,123,219,0.14);
+  --provider-bg: rgba(108,123,219,0.05);
+}
+[data-theme="light"][data-provider="cursor"] {
+  --accent: #4D5EBE;
+  --accent-soft: rgba(77,94,190,0.14);
+  --provider-bg: rgba(77,94,190,0.06);
+}
+
+/* ── Provider: Kimi (violet — Moonshot) ── */
+[data-provider="kimi"] {
+  --accent: #8B6FD4;
+  --accent-soft: rgba(139,111,212,0.14);
+  --provider-bg: rgba(139,111,212,0.05);
+}
+[data-theme="light"][data-provider="kimi"] {
+  --accent: #6E52C6;
+  --accent-soft: rgba(110,82,198,0.14);
+  --provider-bg: rgba(110,82,198,0.06);
+}
+
+/* ── Provider: Gemini (Google blue) ── */
+[data-provider="gemini"] {
+  --accent: #4285F4;
+  --accent-soft: rgba(66,133,244,0.14);
+  --provider-bg: rgba(66,133,244,0.05);
+}
+[data-theme="light"][data-provider="gemini"] {
+  --accent: #2F6FD8;
+  --accent-soft: rgba(47,111,216,0.14);
+  --provider-bg: rgba(47,111,216,0.06);
+}
+
+/* ── System theme: follow OS preference ── */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    color-scheme: light;
+    --bg: #F5F5F7;
+    --surface: #FFFFFF;
+    --surface-2: rgba(0,0,0,0.04);
+    --surface-hover: rgba(0,0,0,0.065);
+    --border: rgba(0,0,0,0.11);
+    --border-subtle: rgba(0,0,0,0.07);
+
+    --t1: rgba(0,0,0,0.82);
+    --t2: rgba(0,0,0,0.55);
+    --t3: rgba(0,0,0,0.5);
+    --t4: rgba(0,0,0,0.4);
+
+    --accent-soft: rgba(0,0,0,0.04);
+
+    --splash-disc: rgba(0,0,0,0.85);
+    --splash-eye: #F5F5F7;
+
+    --comp-code: #4F8A6E;
+    --comp-docs: #8C7A4E;
+    --comp-config: #6B6AA0;
+    --comp-other: rgba(0,0,0,0.28);
+
+    --ch-plus: #1a8a42;
+    --ch-minus: #c03030;
+
+    --scope-main: rgba(0,0,0,0.30);
+    --scope-sub: rgba(0,0,0,0.15);
+  }
+  :root:not([data-theme])[data-provider="claude"] {
+    --accent: #C85E2A;
+    --accent-soft: rgba(200,94,42,0.14);
+    --provider-bg: rgba(200,94,42,0.05);
+  }
+  :root:not([data-theme])[data-provider="codex"] {
+    --accent: #2E7EB5;
+    --accent-soft: rgba(46,126,181,0.14);
+    --provider-bg: rgba(46,126,181,0.05);
+  }
+  :root:not([data-theme])[data-provider="cursor"] {
+    --accent: #4D5EBE;
+    --accent-soft: rgba(77,94,190,0.14);
+    --provider-bg: rgba(77,94,190,0.06);
+  }
+  :root:not([data-theme])[data-provider="kimi"] {
+    --accent: #6E52C6;
+    --accent-soft: rgba(110,82,198,0.14);
+    --provider-bg: rgba(110,82,198,0.06);
+  }
+  :root:not([data-theme])[data-provider="gemini"] {
+    --accent: #2F6FD8;
+    --accent-soft: rgba(47,111,216,0.14);
+    --provider-bg: rgba(47,111,216,0.06);
+  }
+}
+
+/* ── Glass effect overrides ── */
+/* With native window effects active (NSVisualEffectView on macOS, Mica on
+   Windows), the OS provides the blur/vibrancy layer.  The CSS surface only
+   needs a light tint so text remains readable against the frosted backdrop. */
+:root[data-glass="true"][data-theme="dark"],
+:root[data-glass="true"]:not([data-theme]) {
+  --surface: rgba(20, 20, 22, 0.22);
+  --surface-2: rgba(255,255,255,0.05);
+  --surface-hover: rgba(255,255,255,0.08);
+  /* Boost text contrast to compensate for translucent surface */
+  --t1: rgba(255,255,255,0.95);
+  --t2: rgba(255,255,255,0.65);
+  --t3: rgba(255,255,255,0.5);
+  --t4: rgba(255,255,255,0.4);
+  --ch-plus: #5cb87a;
+  --ch-minus: #d06868;
+  --scope-main: rgba(255,255,255,0.38);
+  --scope-sub: rgba(255,255,255,0.20);
+  /* Liquid Glass: no hard borders — edges defined by transparency */
+  --border: rgba(255,255,255,0.06);
+  --border-subtle: transparent;
+}
+:root[data-glass="true"][data-theme="light"] {
+  --surface: rgba(255, 255, 255, 0.25);
+  --surface-2: rgba(0,0,0,0.03);
+  --surface-hover: rgba(0,0,0,0.05);
+  --border: rgba(0,0,0,0.06);
+  --border-subtle: transparent;
+}
+@media (prefers-color-scheme: light) {
+  :root[data-glass="true"]:not([data-theme]) {
+    color-scheme: light;
+    --surface: rgba(255, 255, 255, 0.25);
+    --surface-2: rgba(0,0,0,0.03);
+    --surface-hover: rgba(0,0,0,0.05);
+    --t1: rgba(0,0,0,0.82);
+    --t2: rgba(0,0,0,0.55);
+    --t3: rgba(0,0,0,0.5);
+    --t4: rgba(0,0,0,0.4);
+    --ch-plus: #1a8a42;
+    --ch-minus: #c03030;
+    --scope-main: rgba(0,0,0,0.30);
+    --scope-sub: rgba(0,0,0,0.15);
+    --border: rgba(0,0,0,0.06);
+    --border-subtle: transparent;
+  }
+  :root[data-glass="true"]:not([data-theme])[data-provider="claude"] {
+    --accent: #C85E2A;
+  }
+  :root[data-glass="true"]:not([data-theme])[data-provider="codex"] {
+    --accent: #2E7EB5;
+  }
+  :root[data-glass="true"]:not([data-theme])[data-provider="cursor"] {
+    --accent: #4D5EBE;
+  }
+  :root[data-glass="true"]:not([data-theme])[data-provider="kimi"] {
+    --accent: #6E52C6;
+  }
+  :root[data-glass="true"]:not([data-theme])[data-provider="gemini"] {
+    --accent: #2F6FD8;
+  }
+}
+
+/* Glass dark mode: deeper accent colors for contrast against blurred bg */
+:root[data-glass="true"][data-theme="dark"][data-provider="claude"],
+:root[data-glass="true"]:not([data-theme])[data-provider="claude"] {
+  --accent: #D96C38;
+}
+:root[data-glass="true"][data-theme="dark"][data-provider="codex"],
+:root[data-glass="true"]:not([data-theme])[data-provider="codex"] {
+  --accent: #3D93C8;
+}
+:root[data-glass="true"][data-theme="dark"][data-provider="cursor"],
+:root[data-glass="true"]:not([data-theme])[data-provider="cursor"] {
+  --accent: #5667CF;
+}
+:root[data-glass="true"][data-theme="dark"][data-provider="kimi"],
+:root[data-glass="true"]:not([data-theme])[data-provider="kimi"] {
+  --accent: #9B80E0;
+}
+:root[data-glass="true"][data-theme="dark"][data-provider="gemini"],
+:root[data-glass="true"]:not([data-theme])[data-provider="gemini"] {
+  --accent: #5A95F5;
+}
+
+/* Native panels fade in; they never grow into place. */
+@keyframes popIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes barGrow {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
+}
+@keyframes softPulse {
+  0%,100% { opacity: .45; }
+  50% { opacity: 1; }
+}
+@keyframes tipReveal {
+  from { opacity: 0; transform: translateX(-50%) translateY(4px); }
+  to { opacity: 1; transform: translateX(-50%) translateY(0); }
+}
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ── View entrance transitions ── */
+@keyframes viewFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes viewSlideInRight {
+  from { opacity: 0; transform: translateX(8px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes viewSlideInLeft {
+  from { opacity: 0; transform: translateX(-8px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes contentFade {
+  /* Gentle settle, not a strobe: a 0.4 dip read as a flicker on Windows when
+     replayed on every usage/day/month/year tab switch. Start near-opaque so
+     the transition is a smooth re-affirm rather than a blink. */
+  from { opacity: 0.85; }
+  to { opacity: 1; }
+}
+@keyframes skeletonShimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.skeleton {
+  background: linear-gradient(90deg, var(--surface-2) 25%, var(--surface-hover) 50%, var(--surface-2) 75%);
+  background-size: 200% 100%;
+  animation: skeletonShimmer 1.5s ease-in-out infinite;
+  border-radius: 4px;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; -webkit-user-select: none; user-select: none; }
+
+html, body {
+  width: 100%;
+  /* Fill the window vertically so the app surface (#app, min-height:100%)
+     always paints down to the window's bottom edge. The window can legitimately
+     be taller than its content — e.g. while a shrink is deferred until the
+     pointer leaves the popover — and without a definite height here that extra
+     space was a transparent strip that showed the desktop through as an empty
+     gap below the card. Content height is still measured from .pop-content's
+     scrollHeight, so this does not affect window-to-content sizing. */
+  height: 100%;
+  background: transparent;
+}
+
+/* Prevent scrollbars without capping descendant measurements.
+   overflow:hidden (not clip) — clip causes WebKit/WKWebView to cap
+   offsetHeight on descendants to the viewport height. */
+html {
+  overflow: hidden;
+}
+
+/* Paint the single app surface on the root container so the transparent
+   native window and the web content stay visually unified. */
+#app {
+  width: 100%;
+  height: 100%;
+  background: var(--bg);
+  overflow: hidden;
+  isolation: isolate;
+  scrollbar-color: var(--scope-sub) transparent;
+}
+
+body {
+  font-size: var(--fs-title);
+  font-family: var(--font-ui);
+  color: var(--t1);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  user-select: none;
+  cursor: default;
+  /* Wrap-anywhere safety net for the entire popover. The frame is fixed
+     at 340px, so any single overflowing token (long URL, file path,
+     identifier, hash) needs to break instead of pushing siblings out
+     of the visible window. `anywhere` only kicks in when no normal
+     break would fit — prose still wraps at word boundaries — and it
+     also relaxes the implicit min-content size of flex items so a long
+     status string never forces its row off-screen. */
+  overflow-wrap: anywhere;
+}
+
+/* 桌面窗口保留原有中性色，表格次要信息与边线在两种主题下都要可辨。 */
+#app {
+  --t2: var(--tide-secondary);
+  --t3: var(--tide-muted);
+  --t4: light-dark(rgb(24 25 31 / 50%), rgb(247 248 252 / 46%));
+  --border: var(--tide-line);
+  --surface-hover: light-dark(rgb(41 76 120 / 6%), rgb(208 226 255 / 7%));
+  --surface-press: light-dark(rgb(37 80 135 / 10%), rgb(208 226 255 / 12%));
+  --focus-ring: 2px solid light-dark(#227cb8, #65b8eb);
+}
+#app :where(main, ul, .monitor-views *) { scrollbar-width: thin; }
+#app :where(button, summary, select, input):focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+@media (prefers-reduced-motion: reduce) {
+  #app *, #app *::before, #app *::after, #app dialog::backdrop {
+    animation-delay: 0s !important;
+    transition-delay: 0s !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
+
+/* ── Settings section header (.group-label) ───────────────────────────
+   Centralized here because every settings group sub-component
+   (settings subpanels, permission surfaces, etc.) used
+   to define its own copy of these rules — six identical blocks
+   diverging the moment one was tweaked. One global rule keeps the
+   visual hierarchy consistent across every Settings card.
+
+   Sizing was originally 8px / muted color, which made the section
+   header *smaller* than the item titles (11px) inside its card —
+   inverted hierarchy that read as "items are more important than the
+   sections they belong to." The current 12px / weight 600 / primary
+   color is one step larger and bolder than `.ps-title` (11px / 500),
+   so the eye lands on the section name first, then on individual
+   items. Letter-spacing tightens the heavier weight at this size. */
+.group-label {
+  font: 600 var(--fs-strong)/1.2 var(--font-ui);
+  color: var(--t1);
+  letter-spacing: -0.05px;
+  padding: 4px 4px 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.group-label svg {
+  color: var(--t3);
+}
+
+/* Match every settings disclosure to the measured-height reveal. */
+.settings .collapsible-chevron {
+  transition: transform 140ms var(--ease-out);
+}
+.settings .collapsible-chevron.open {
+  transition-duration: 180ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings .collapsible-chevron {
+    transition: none;
+  }
+}
+
+/* ── Tab bars (provider tabs, time tabs) ──
+   A track with a thumb that slides to the selected tab; --tabbar-* tokens. */
+.tabbar {
+  display: flex;
+  position: relative;
+  padding: var(--tabbar-inset);
+  background: var(--tabbar-track);
+  border-radius: var(--tabbar-radius);
+  backdrop-filter: var(--control-blur);
+  -webkit-backdrop-filter: var(--control-blur);
+  box-shadow: var(--control-edge);
+}
+.tabbar-thumb {
+  position: absolute;
+  top: var(--tabbar-inset);
+  left: var(--tabbar-inset);
+  height: calc(100% - 2 * var(--tabbar-inset));
+  background: var(--tabbar-thumb);
+  border-radius: var(--tabbar-thumb-radius);
+  transition: transform var(--t-normal) var(--ease-out);
+}
+.tabbar > button {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border: none;
+  background: none;
+  font: 500 var(--fs-small)/1 var(--font-ui);
+  color: var(--t3);
+  cursor: var(--cursor-action);
+  position: relative;
+  z-index: 1;
+  letter-spacing: .2px;
+  transition: color var(--t-normal) ease;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tabbar > button:hover:not(.on) { color: var(--t2); }
+.tabbar > button.on { color: var(--t1); }
+
+/* ── Settings layout: one copy for every settings section ──
+   Groups hold cards; cards hold rows (and collapsible blocks); a row is a
+   label on the left and its control on the right. `:where()` keeps these at
+   the lowest specificity, so a section's own scoped rule still wins. */
+:where(.settings) .group { margin-bottom: 8px; }
+:where(.settings) .card {
+  background: var(--surface-2);
+  border-radius: 8px;
+  overflow: hidden;
+}
+:where(.settings) .block { border-top: 1px solid var(--border-subtle); }
+:where(.settings) .card > .block:first-child { border-top: none; }
+:where(.settings) .row {
+  min-height: var(--row-min-h);
+  padding: 7px 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+:where(.settings) .row.border { border-bottom: 1px solid var(--border-subtle); }
+:where(.settings) .row.center { justify-content: center; }
+:where(.settings) .label {
+  flex: 1 1 auto; /* natural width: the control wraps below only when both do not fit */
+  min-width: 0;
+  font: 400 var(--fs-label)/1.3 var(--font-ui);
+  color: var(--t1);
+}
+:where(.settings) .label-nowrap { flex: 0 0 auto; white-space: nowrap; }
+:where(.settings) .label svg.cursor-icon {
+  margin-right: 5px;
+  vertical-align: -2px;
+  opacity: 0.85;
+}
+:where(.settings) .hint {
+  margin-top: 5px;
+  font: 400 var(--fs-small)/1.35 var(--font-ui);
+  color: var(--t4);
+}
+:where(.settings) .count {
+  font: 400 var(--fs-small)/1 var(--font-ui);
+  color: var(--t3);
+}
+
+/* Collapsible row (CollapsibleRow.svelte): the whole row is the button. */
+:where(.settings) .collapsible-toggle {
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  cursor: var(--cursor-action);
+  user-select: none;
+}
+:where(.settings) .collapsible-toggle:hover { background: var(--surface-hover); }
+:where(.settings) .collapsible-toggle:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+:where(.settings) .collapsible-right {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+}
+:where(.settings) .collapsible-chevron { color: var(--t3); transform: rotate(-90deg); }
+:where(.settings) .collapsible-chevron.open { transform: rotate(0deg); }
+
+/* ── Status: coloured dot + text ("Connected", "On", "Off") ── */
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 500 var(--fs-body)/1 var(--font-ui);
+  padding-left: 2px;
+  transition: color var(--t-normal) ease;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+.status-dot {
+  width: var(--status-dot);
+  height: var(--status-dot);
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+  opacity: 0.9;
+}
+.status-ok      { color: var(--ch-plus); }
+.status-amber   { color: #E8A060; }
+.status-warn    { color: var(--ch-minus); }
+.status-neutral { color: var(--t3); }
+
+/* ── Buttons ──
+   .btn is every text button. Add .btn-primary for the one action a place is
+   about, .btn-danger for a destructive one (red on hover), .btn-lg for a
+   stand-alone action. Size and shape come from the --btn-* tokens. The
+   onboarding call-to-action (.po-btn) is its own, larger thing on purpose. */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex-shrink: 0;
+  min-height: var(--btn-h);
+  padding: 0 var(--btn-pad-x);
+  font: 500 var(--fs-small)/1.2 var(--font-ui);
+  color: var(--t2);
+  background: var(--surface-hover);
+  border: 1px solid var(--border);
+  border-radius: var(--btn-radius);
+  cursor: var(--cursor-action);
+  white-space: nowrap;
+  transition: background var(--t-fast) ease, color var(--t-fast) ease, border-color var(--t-fast) ease;
+}
+.btn:hover:not(:disabled) {
+  color: var(--t1);
+  border-color: var(--t3);
+}
+.btn:disabled { opacity: 0.55; cursor: default; }
+.btn:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+.btn-primary {
+  color: var(--accent);
+  border-color: var(--accent-soft);
+  font-weight: 600;
+}
+.btn-primary:hover:not(:disabled) {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-soft);
+}
+.btn-danger:hover:not(:disabled) {
+  color: var(--ch-minus);
+  background: color-mix(in srgb, var(--ch-minus) 10%, transparent);
+  border-color: color-mix(in srgb, var(--ch-minus) 30%, transparent);
+}
+.btn-lg {
+  min-height: calc(var(--btn-h) + 6px);
+  padding: 0 14px;
+  font-size: var(--fs-body);
+  gap: 6px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn, .status { transition: none; }
+}
+
+/* The popover is off screen (see lib/visibility.ts). WebView2 keeps painting a
+   hidden window, so the live dot alone kept it drawing at 60 fps all day. */
+html.popover-hidden *,
+html.popover-hidden *::before,
+html.popover-hidden *::after {
+  animation-play-state: paused !important;
+}

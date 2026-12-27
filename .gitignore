@@ -1,0 +1,103 @@
+# Dependencies and package-manager caches
+node_modules/
+.npm/
+.pnpm-store/
+.yarn/
+
+# Build, test, and generated output
+dist/
+coverage/
+outputs/
+target/
+src-tauri/gen/
+build/cache/
+.svelte-kit/
+.vite/
+*.tsbuildinfo
+*.long-type-*.txt
+src-tauri/clippy_ascii.txt
+src-tauri/clippy_errors.txt
+
+# Logs and runtime data
+*.log
+logs/
+*.pid
+*.pid.lock
+*.stackdump
+
+# Local environments and language caches
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Credentials, signing, and release secrets
+signing/
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.mobileprovision
+credentials*.json
+secrets*.json
+*.secret
+.npmrc
+.cargo/credentials
+.cargo/credentials.toml
+
+# Editors and operating systems
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Temporary and local-only files
+tmp/
+*.tmp
+*.temp
+*.bak
+*.orig
+archive/
+profiling/
+scripts/tmp-*
+scripts/*.exe
+
+# Local assistant/tool state
+.context/
+.claude/
+.codex/
+.agents/
+.superpowers/
+docs/superpowers/
+CLAUDE.md
+
+# >>> AI Dev Companion (managed)
+# 3a tests-preserving (aidev init / HistoryStore; installer may replace this block)
+.devcompanion/*
+!.devcompanion/tests/
+# <<< AI Dev Companion
+
+# ai-companion (local tooling, not part of this project)
+.companion/
+.devcompanion/
+.agents/skills/cc*/
+.claude/skills/cc*/
+.claude/settings.json
+.cursor/hooks.json
+.codex/hooks.json
+.impeccable/
+ideas/
+docs/ecl/
