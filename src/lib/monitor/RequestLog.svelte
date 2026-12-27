@@ -4,7 +4,7 @@
   import type { HistoryPage, HistoryQuery } from "./types";
   import Icon from "./Icon.svelte";
   import Mark from "./Mark.svelte";
-  import { activityLabels, agentName, fmtInt, fmtCost, fmtTime, totalTokens, type Currency, type Snapshot, type RequestRow } from "./types";
+  import { activityLabels, agentName, fmtInt, fmtCost, fmtTime, totalTokens, type Currency, type Snapshot, type RequestRow, type RequestWindow } from "./types";
   import {
     REQUEST_LOG_COLUMNS, resolveRequestLogColumns, requestLogPinnedStart, setRequestLogColumn,
     TOGGLEABLE_REQUEST_LOG_COLUMNS, formatChineseNumber, hitRate, failed, modelName,
@@ -25,6 +25,7 @@
   const pageSize = 50;
   const info = {
     failed: "包括错误、中断、重试、限流与超时",
+    retry: "会话中明确记录的重试事件",
     slow: "请求耗时至少 30 秒，含本地估算",
     limited: "本地限流事件或 HTTP 429",
     timeout: "本地超时事件或 HTTP 408、504",
@@ -36,12 +37,20 @@
   let filter = $state("");
   let agent = $state("");
   let issue = $state("");
-  let minute = $state(0);
+  let interval = $state<RequestWindow | null>(null);
+  const intervalLabel = $derived.by(() => {
+    if (!interval) return "";
+    const span = interval.until - interval.since;
+    const start = fmtTime(interval.since);
+    if (span === 60 && interval.since % 60 === 0) return start.slice(0, 5) + " 计入";
+    if (span >= 60) return start.slice(0, 5) + " 起 " + span / 60 + " 分钟";
+    return start + " 起 " + span + " 秒";
+  });
   let searchInput: HTMLInputElement;
   let anchor = $state<number | null>(null);
   let search = $state("");
   const issues = [
-    ["failed", "异常"], ["slow", "慢请求"], ["limited", "限流"], ["timeout", "超时"], ["unpriced", "未计价"],
+    ["failed", "异常"], ["slow", "慢请求"], ["retry", "重试"], ["limited", "限流"], ["timeout", "超时"], ["unpriced", "未计价"],
   ] as const;
   $effect(() => {
     const value = filter.trim();
@@ -77,7 +86,7 @@
   const day = new Intl.DateTimeFormat("zh-CN", { year: "2-digit", month: "2-digit", day: "2-digit" });
   let today = $derived(new Date(snapshot.now * 1000).setHours(0, 0, 0, 0));
   let todayKey = $derived(new Date(today).toLocaleDateString("sv-SE"));
-  let since = $derived(Number(range) ? snapshot.now - Number(range) : minute);
+  let since = $derived(Number(range) ? snapshot.now - Number(range) + 1 : interval?.since ?? 0);
   let models = $derived([...new Set([...(result?.models ?? []), model])].filter(Boolean));
   let page = $state(0);
   let preferredSort = $state<RequestLogColumnId>("time");
@@ -98,11 +107,11 @@
   let agents = $derived([...new Set([...(result?.agents ?? []), agent])].filter(Boolean));
   let filtering = $derived(Boolean(filter || agent || issue || model || range !== "recent" || exactSession));
   let scopeDay = $derived(range === "today" ? todayKey : range === "day" ? date : "");
-  let useRecordedTime = $derived(Boolean(minute || scopeDay));
+  let useRecordedTime = $derived(Boolean(interval || scopeDay));
   // 相同查询在时钟跳动时不重发。时间窗、补写的计时和新增记录会单独使查询失效。
   let historyCount = $derived(snapshot.history_count);
   let query = $derived<HistoryQuery>({
-    end: historyCount, recent: range === "recent", since, until: minute ? minute + 60 : 0,
+    end: historyCount, recent: range === "recent", since, until: interval?.until ?? 0,
     day: scopeDay, agent, session: exactSession, model, split: splitProviders, search, issue, sort, descending,
   });
   let revision = $derived(snapshot.history_revision);
@@ -160,7 +169,7 @@
     scroll.scrollLeft = 0;
     filter = "";
     issue = "";
-    minute = 0;
+    interval = null;
     search = "";
     agent = "";
     model = "";
@@ -194,14 +203,15 @@
     descending = true;
   }
 
-  /** 从上下两条趋势定位同一自然分钟。 */
-  export function filterMinute(time: number, source: string) {
+  /** 重用点击时的精确范围，避免实时刷新移动查询边界。 */
+  export function filterWindow(scope: RequestWindow) {
     resetFilters();
-    range = "minute";
-    agent = source;
-    minute = time;
-    preferredSort = "time";
-    descending = true;
+    range = "interval";
+    interval = scope;
+    agent = scope.agent;
+    model = scope.model ?? "";
+    exactSession = scope.session ?? "";
+    issue = scope.issue ?? "";
   }
 
   /** 从快捷操作打开全局搜索或最近的异常事件。 */
@@ -322,12 +332,13 @@
       <option value="">全部模型</option>
       {#each models as name}<option value={name}>{modelName(name)}</option>{/each}
     </select>
-    <select class="range-filter" aria-label="筛选记录时间范围" bind:value={range} onchange={(event) => {
-      if (event.currentTarget.value !== "minute") minute = 0;
+    <select class="range-filter" class:bounded={!!interval} aria-label="筛选记录时间范围"
+      title={interval ? localDate.format(interval.since * 1000) + " 至 " + localDate.format((interval.until - 1) * 1000) : undefined} bind:value={range} onchange={(event) => {
+      if (event.currentTarget.value !== "interval") interval = null;
       if (event.currentTarget.value === 'day' && !date) date = todayKey
       changePage(0)
     }}>
-      {#if minute}<option value="minute">{fmtTime(minute).slice(0, 5)} 计入</option>{/if}
+      {#if interval}<option value="interval">{intervalLabel}</option>{/if}
       <option value="recent">最近 500 条</option>
       <option value="all">全部历史</option>
       <option value="day">指定日期</option>
@@ -632,6 +643,7 @@
   .model-filter { width: clamp(124px, 13vw, 200px) }
   .agent-filter { width: clamp(118px, 11vw, 164px) }
   .range-filter { width: 112px }
+  .range-filter.bounded { width: 140px }
   .date { max-width: 145px }
   .density:hover, .density[aria-pressed="true"] { color: var(--accent); background: var(--soft); border-color: color-mix(in srgb, var(--accent) 36%, var(--line)) }
   .picker { anchor-name: --columns; gap: 7px; white-space: nowrap }

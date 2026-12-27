@@ -9,8 +9,19 @@ export function liveAgents(agents: AgentSnapshot[], snapshot: Snapshot) {
       ["working", "tool", "waiting"].includes(row.activity));
     const busy = current.some(row => ["working", "tool"].includes(row.activity));
     const waiting = current.filter(row => row.activity === "waiting").length;
-    const last = recent.reduce<SessionSnapshot | undefined>((latest, row) =>
-      row.last_request && row.last_request.time_ms > (latest?.last_request?.time_ms ?? -1) ? row : latest, undefined);
+    // 以响应落盘时间而非开始时间比较，同秒优先使用原生日志的毫秒值。
+    const candidates = current.length ? current : recent;
+    let last: SessionSnapshot | undefined;
+    let newest = -1;
+    for (const row of candidates) {
+      if (!row.last_request) continue;
+      const end = row.response_ms ?? (row.last_request.recorded_at ?? row.last_activity) * 1000;
+      if (end > newest) {
+        newest = end;
+        last = row;
+      }
+    }
+    last ??= candidates[0];
     return { agent, recent, current, busy, waiting, last };
   }).filter(item => item.agent.running || item.current.length)
     .sort((a, b) => Number(b.busy) - Number(a.busy) || Number(!!b.waiting) - Number(!!a.waiting) ||
@@ -20,7 +31,7 @@ export function liveAgents(agents: AgentSnapshot[], snapshot: Snapshot) {
 export type LiveAgent = ReturnType<typeof liveAgents>[number];
 
 /** 按响应写入时间分桶。无输入时缓存命中率为空，吞吐按完整桶宽折算。 */
-export function liveSeries(samples: UsageSample[], now: number, minutes: number) {
+export function liveSeries(samples: UsageSample[], now: number, minutes: number, stream?: number) {
   const seconds = minutes * 60;
   const step = minutes === 1 ? 5 : minutes === 5 ? 10 : minutes === 15 ? 30 : 60;
   const start = now - seconds;
@@ -28,14 +39,14 @@ export function liveSeries(samples: UsageSample[], now: number, minutes: number)
     end: start + (i + 1) * step, output: 0, input: 0, read: 0,
   }));
   for (const sample of samples) {
-    if (sample.ts <= start || sample.ts > now) continue;
+    if (sample.ts <= start || sample.ts > now || (stream != null && sample.stream !== stream)) continue;
     const point = buckets[Math.floor((sample.ts - start - 1) / step)];
     point.output += sample.output;
     point.input += sample.input_total;
     point.read += sample.cache_read;
   }
   return buckets.map(bucket => ({
-    end: bucket.end, step, speed: bucket.output / step,
+    end: bucket.end, step, output: bucket.output, speed: bucket.output / step,
     hit: bucket.input ? bucket.read / bucket.input : null,
   }));
 }

@@ -1,9 +1,16 @@
 <script lang="ts">
   import ChartTooltip from "../components/ChartTooltip.svelte";
   import { liveSeries } from "./agentOverview";
-  import { fmtTime, fmtPercent, type UsageSample } from "./types";
+  import { fmtTime, fmtInt, fmtPercent, type UsageSample } from "./types";
 
-  let { samples, now, minutes }: { samples: UsageSample[]; now: number; minutes: number; } = $props();
+  let { samples, now, minutes, stream, open }: {
+    samples: UsageSample[];
+    now: number;
+    minutes: number;
+    stream?: number;
+    open: (since: number, until: number) => void;
+  } = $props();
+  const fillId = $props.id();
   let width = $state(650);
   let hover = $state<number | null>(null);
   const top = 17;
@@ -11,8 +18,12 @@
   const bottom = $derived(Math.max(82, height - 27));
   const left = 40;
   let right = $derived(Math.max(width - 38, left + 1));
-  let buckets = $derived(liveSeries(samples, now, minutes));
-  let peak = $derived(Math.max(2, Math.ceil(Math.max(...buckets.map(b => b.speed)) / 2) * 2));
+  let buckets = $derived(liveSeries(samples, now, minutes, stream));
+  let peak = $derived.by(() => {
+    const max = Math.max(2, ...buckets.map(b => b.speed));
+    const unit = 10 ** Math.floor(Math.log10(max));
+    return Math.ceil(max / unit * 2) * unit / 2;
+  });
   const fractions = $derived(height >= 250 ? [0, .25, .5, .75, 1] : [0, .5, 1]);
   const grid = $derived(fractions.map(fraction => ({ fraction, y: bottom - fraction * (bottom - top) })));
   let step = $derived((right - left) / (buckets.length - 1));
@@ -22,7 +33,9 @@
     y: bottom - (bottom - top) * b.speed / peak,
     cacheY: b.hit == null ? null : bottom - (bottom - top) * b.hit,
   })));
-  let cachePoints = $derived(points.filter(p => p.cacheY != null));
+  // 仅给孤立的采样值画点，连续数据只在指向时强调。
+  let cachePoints = $derived(points.filter((p, i) => p.cacheY != null &&
+    points[i - 1]?.cacheY == null && points[i + 1]?.cacheY == null));
   let line = $derived(points.map(p => p.x + "," + p.y).join(" "));
   // 缓存没有采样值的区间留空，避免连线暗示这些时间也有命中。
   let cacheLine = $derived(points.map((point, index) => {
@@ -32,15 +45,41 @@
   }).join(" "));
   let current = $derived(hover == null ? null : points[hover]);
   let hasData = $derived(points.some(p => p.speed || p.hit != null));
-  let ticks = $derived([0, .25, .5, .75, 1].map(n => points[Math.round(n * (points.length - 1))]));
+  let tickFractions = $derived(width < 422 ? [0, .5, 1] : [0, .25, .5, .75, 1]);
+  let ticks = $derived(tickFractions.map(n => points[Math.round(n * (points.length - 1))]));
+  const scope = $derived(stream == null ? "全部会话" : "当前会话");
+
+  function pointAt(event: MouseEvent) {
+    const { left: offset } = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    return Math.max(0, Math.min(points.length - 1, Math.round((event.clientX - offset - left) / step)));
+  }
+
+  function select(event: KeyboardEvent) {
+    const index = hover ?? points.length - 1;
+    if (event.key === "ArrowLeft") hover = Math.max(0, index - 1);
+    else if (event.key === "ArrowRight") hover = Math.min(points.length - 1, index + 1);
+    else if (event.key === "Home") hover = 0;
+    else if (event.key === "End") hover = points.length - 1;
+    else if (event.key === "Escape") hover = null;
+    else return;
+    event.preventDefault();
+  }
+
+  function inspect(event: MouseEvent) {
+    const point = event.detail ? points[pointAt(event)] : current;
+    if (!point || (!point.output && point.hit == null)) return;
+    // 趋势按左开右闭滚动，请求索引按左闭右开检索。
+    open(point.end - point.step + 1, point.end + 1);
+  }
 </script>
 
 <div class="trend" bind:clientWidth={width}>
   <div class="legend">
     <span>输出吞吐量 <small>tok/s</small></span><span class="hit">缓存命中率</span>
-    <small>每 {buckets[0].step} 秒</small>
+    <small>{scope} · 每 {buckets[0].step} 秒</small>
   </div>
-  <svg bind:clientHeight={height} viewBox={'0 0 ' + Math.max(width, 274) + ' ' + height} role="img"
+  <div class="plot" bind:clientHeight={height}>
+  <svg viewBox={'0 0 ' + Math.max(width, 274) + ' ' + height} role="img"
     aria-label={'近 ' + minutes + ' 分钟吞吐量与缓存命中率'}>
     {#if hasData}
       {#each grid as { fraction, y }}
@@ -51,7 +90,13 @@
       {#each ticks as tick}
         <text x={tick.x} y={height - 5} text-anchor="middle">{fmtTime(tick.end).slice(0, minutes <= 5 ? 8 : 5)}</text>
       {/each}
-      <polygon points={left + ',' + bottom + ' ' + line + ' ' + right + ',' + bottom} fill="var(--accent)" opacity=".09" />
+      <defs>
+        <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="var(--accent)" stop-opacity=".16" />
+          <stop offset="100%" stop-color="var(--accent)" stop-opacity=".018" />
+        </linearGradient>
+      </defs>
+      <polygon points={left + ',' + bottom + ' ' + line + ' ' + right + ',' + bottom} fill={"url(#" + fillId + ")"} />
       <polyline points={line} stroke="var(--accent)" />
       <path d={cacheLine} stroke="var(--green)" />
       {#each cachePoints as point}
@@ -59,24 +104,35 @@
       {/each}
       {#if current}
         <line x1={current.x} x2={current.x} y1={top} y2={bottom} stroke="var(--muted)" stroke-dasharray="4 3" />
-        <circle cx={current.x} cy={current.y} r="4" fill="var(--accent)" />
+        <circle cx={current.x} cy={current.y} r="4" stroke="var(--paper)" stroke-width="1.5" fill="var(--accent)" />
+        {#if current.cacheY != null}
+          <circle cx={current.x} cy={current.cacheY} r="4" stroke="var(--paper)" stroke-width="1.5" fill="var(--green)" />
+        {/if}
       {/if}
-      {#each points as point, i}
-        <rect role="presentation" x={point.x - step / 2} y="0" width={step} height={bottom + 4} fill="transparent" onmouseenter={() => hover = i} onmouseleave={() => hover = null} />
-      {/each}
     {:else}
       <text x={(left + right) / 2} y={height / 2} text-anchor="middle">这段时间暂无用量</text>
     {/if}
   </svg>
+  {#if hasData}
+    <button class="inspect" class:available={current && (current.output || current.hit != null)}
+      aria-label={current ? scope + " " + fmtTime(current.end) + " 输出 " + current.output + " Token，查看请求" : "选择时段并查看请求"}
+      aria-keyshortcuts="ArrowLeft ArrowRight Home End Enter"
+      onpointermove={event => hover = pointAt(event)} onpointerleave={() => hover = null}
+      onfocus={() => hover ??= points.findLastIndex(point => point.output || point.hit != null)}
+      onblur={() => hover = null} onkeydown={select} onclick={inspect}></button>
+  {/if}
   <ChartTooltip>
     {#if current && hasData}
       <div class="tip">
-        {fmtTime(current.end - current.step)} – {fmtTime(current.end)}
+        {fmtTime(current.end - current.step + 1)} – {fmtTime(current.end)}
+        <div>输出 <b>{fmtInt(current.output)} Token</b></div>
         <div>吞吐量 <b>{current.speed.toFixed(1)} tok/s</b></div>
         <div>缓存命中 <b>{fmtPercent(current.hit)}</b></div>
+        {#if current.output || current.hit != null}<p>查看时段请求 →</p>{/if}
       </div>
     {/if}
   </ChartTooltip>
+  </div>
 </div>
 
 <style>
@@ -88,10 +144,18 @@
   .legend .hit::before { background: var(--green) }
   small { color: var(--muted) }
   .legend > small { margin-left: auto }
-  .trend svg { flex: 1 0 0; width: 100%; height: 0; min-height: clamp(116px, 100vh - 480px, 166px); overflow: visible }
+  .plot { flex: 1 0 0; position: relative; width: 100%; min-height: clamp(116px, 100vh - 480px, 166px); }
+  .trend svg, .inspect { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .inspect { background: transparent; cursor: crosshair; }
+  .inspect.available { cursor: var(--cursor-action); }
+  .tip p { border-top: var(--hairline); margin-top: 7px; padding-top: 6px; color: var(--accent); }
+  @container (max-width: 840px) {
+    .legend > small { font-size: 10px; }
+    .legend span:first-child small { display: none; }
+  }
   .grid { stroke: var(--line); stroke-dasharray: 4 4 }
   text { fill: var(--muted); font-size: 11px }
-  polyline, path { stroke-linejoin: round; stroke-linecap: round; fill: none; stroke-width: 2 }
+  polyline, path { stroke-linejoin: round; stroke-linecap: round; fill: none; stroke-width: 1.8 }
   .tip div { justify-content: space-between; margin-top: 4px }
   b { color: var(--ink) }
 </style>

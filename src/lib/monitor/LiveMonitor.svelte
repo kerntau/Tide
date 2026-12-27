@@ -1,17 +1,19 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
   import Mark from "./Mark.svelte";
+  import { displayModel, hitRate, modelName } from "./requestLog";
   import {
     activityLabels, agentName, fmtAgo, fmtCompact, fmtCost, fmtDuration, fmtLatency,
-    fmtMemory, fmtPercent, totalTokens, type AgentSnapshot, type Snapshot, type Timing, type Currency,
+    fmtMemory, fmtPercent, totalTokens, type AgentSnapshot, type Snapshot, type Timing, type Currency, type RequestWindow, type PerformanceRow,
   } from "./types";
 
-  let { snapshot, agents, currency, openSession, selected = $bindable() }: {
+  let { snapshot, agents, currency, openSession, openWindow, selected = $bindable() }: {
     selected: string;
     snapshot: Snapshot;
     agents: AgentSnapshot[];
     currency: Currency;
     openSession: (session: string, agent: string) => void;
+    openWindow: (scope: RequestWindow) => void;
   } = $props();
   const tabs = ["会话", "进程", "性能", "Agent"] as const;
   let tab = $state<(typeof tabs)[number]>("会话");
@@ -23,6 +25,18 @@
   let sessions = $derived([...snapshot.active_sessions, ...recent].filter((row) => !selected || row.agent === selected));
   let processes = $derived(selectedAgents.flatMap((agent) => agent.process_details.map((row) => ({ ...row, agent: agent.id }))));
   let performance = $derived(snapshot.performance.filter((row) => !selected || row.agent === selected));
+
+  const diagnostics = [
+    ["errors", "failed", "异常"], ["retries", "retry", "重试"], ["limited", "limited", "限流"],
+    ["timeouts", "timeout", "超时"], ["slow", "slow", "慢请求"],
+  ] as const;
+
+  function inspect(row: PerformanceRow, issue = "", seconds = 600) {
+    openWindow({
+      since: snapshot.now - seconds + 1, until: snapshot.now + 1, agent: row.agent,
+      model: row.provider ? row.model + " · " + row.provider : row.model, issue,
+    });
+  }
 
   function samples(value: Timing) {
     if (!value.samples) return "日志未提供此项耗时";
@@ -68,25 +82,35 @@
                 </span>
               </div>
               <div class="row-sub" title={row.id}>
-                {row.project ? agentName(row.agent) + ' · ' : ''}{row.model || '未知模型'} · {row.id.slice(0, 8)}
+                {row.project ? agentName(row.agent) + ' · ' : ''}{row.last_request ? displayModel(row.last_request) : modelName(row.model) || "未知模型"} · {row.id.slice(0, 8)}
               </div>
             </div>
             <div class="session-stats pid">
               <span>PID {row.pid ?? '—'}</span><small>{row.provider ?? '未知供应商'}</small>
             </div>
-            <div class="session-stats">
+            <div class="session-stats cache" title="近 60 秒，缓存读取量占全部输入的比例">
+              <b>{hitRate(row.minute)}</b><small>缓存命中</small>
+            </div>
+            <div class="session-stats context" title={row.context ? fmtCompact(row.context.used) + " / " + fmtCompact(row.context.limit) + " Token" : "会话未提供上下文窗口信息"}>
+              <b>{row.context ? fmtPercent(row.context.used / row.context.limit) : "—"}</b>
+              <small>{row.context && row.agent === "antigravity" ? "上下文估计" : "上下文"}</small>
+            </div>
+            <div class="session-stats" title="近 60 秒平均输出速度">
               <b>{row.throughput.toFixed(1)} tok/s</b><small>{fmtAgo(row.last_activity, snapshot.now)}</small>
             </div>
             <div class="session-stats cost">
               <span>{fmtCompact(totalTokens(row.today))} tok</span><small>今日 {fmtCost(row.today.cost, currency)}</small>
             </div>
+            {#if row.has_requests}
+              <button class="session-link direct" title="追溯会话请求" onclick={(event) => {
+                event.preventDefault();
+                openSession(row.id, row.agent);
+              }}>查看请求 <Icon name="arrow" size={14} /></button>
+            {/if}
             <span class="chevron" aria-hidden="true"><Icon name="right" size={15} /></span>
           </summary>
           <div class="detail">
             <span class="wide">会话 <code>{row.id}</code>
-              {#if row.has_requests ?? snapshot.requests.some((request) => request.agent === row.agent && request.session === row.id)}
-                <button class="session-link" onclick={() => openSession(row.id, row.agent)}>查看会话请求 →</button>
-              {/if}
             </span>
             <span>供应商 {row.provider ?? '—'}</span>
             <span>{row.pid ? '日志持有进程 ' + row.pid : '未确认关联进程'}</span>
@@ -135,21 +159,29 @@
   {:else if tab === '性能'}
     <div class="table-wrap">
       <table>
-        <thead><tr><th>{performance.some((row) => row.provider) ? "模型 / 供应商" : "模型"}</th><th>Agent</th><th class="num">tok/s</th><th class="num">费用/分</th><th class="num">首 Token</th><th class="num">请求</th><th class="num">整轮</th><th class="num">成功率</th><th class="num">错误</th><th class="num">重试</th><th class="num">限流</th><th class="num">超时</th><th class="num" title="耗时达到 30 秒的请求">慢请求</th></tr></thead>
+        <thead><tr><th>{performance.some((row) => row.provider) ? "模型 / 供应商" : "模型"}</th><th>Agent</th><th class="num">tok/s</th><th class="num">费用/分</th><th class="num">首 Token</th><th class="num">请求</th><th class="num">整轮</th><th class="num">成功率</th>{#each diagnostics as [,,label]}<th class="num">{label}</th>{/each}</tr></thead>
         <tbody>
           {#each performance as row}
             <tr>
-              <td><b>{row.model || '未知模型'}</b>{#if row.provider}<div class="row-sub">{row.provider}</div>{/if}</td>
+              <td><button class="session-link" title="查看近 10 分钟的请求" onclick={() => inspect(row)}>{modelName(row.model) || "未知模型"}</button>{#if row.provider}<div class="row-sub">{row.provider}</div>{/if}</td>
               <td>{agentName(row.agent)}</td><td class="num">{row.throughput.toFixed(1)}</td>
               <td class={['num', { warning: row.cost_spike }]} title={'此前 9 分钟平均每分钟 ' + fmtCost(row.prior_cost_per_minute, currency)}>
-                {fmtCost(row.cost_per_minute, currency)}{row.cost_spike ? ' ↑' : ''}
+                {#if row.cost_spike}
+                  <button title="查看费用突增时段的请求" onclick={() => inspect(row, "", 60)}>{fmtCost(row.cost_per_minute, currency)} ↑</button>
+                {:else}{fmtCost(row.cost_per_minute, currency)}{/if}
               </td>
               {#each [row.first_token, row.latency, row.turn] as timing}
                 <td class="num" title={samples(timing)}>{timing.estimated ? '≈' : ''}{fmtLatency(timing.mean_ms)}</td>
               {/each}
               <td class="num" title={'明确报告结果的请求数 ' + row.outcomes}>{fmtPercent(row.success_rate)}</td>
-              {#each [row.errors, row.retries, row.limited, row.timeouts, row.slow] as count}
-                <td class={['num', { failed: count > 0 }]}>{count}</td>
+              {#each diagnostics as [field, kind, label]}
+                <td class="num">
+                  {#if row[field]}
+                    <button class="issue-count" class:slow={kind === "slow"}
+                      aria-label={row.model + " · 查看 " + row[field] + " 条" + label}
+                      onclick={() => inspect(row, kind)}>{row[field]}</button>
+                  {:else}<span class="zero">0</span>{/if}
+                </td>
               {/each}
             </tr>
           {:else}
@@ -158,7 +190,7 @@
         </tbody>
       </table>
     </div>
-    <p class="note">吞吐量与费用取近 60 秒，其他指标取近 10 分钟。悬停查看样本量。</p>
+    <p class="note">吞吐量和费用为近 60 秒数据，其余指标取近 10 分钟。点击模型或异常次数可查看请求。</p>
   {:else}
     <div class="agent-list">
       {#each selectedAgents as agent (agent.id)}
@@ -187,3 +219,18 @@
     </div>
   {/if}
 </section>
+
+<style>
+  .direct { display: inline-flex; gap: 4px; align-items: center; margin-left: 9px; font-size: 12px; }
+  .issue-count { min-width: 24px; padding: 2px 6px; font-weight: 600; border-radius: 5px; color: var(--red); background: color-mix(in srgb, currentColor 8%, transparent); }
+  .issue-count.slow { color: var(--amber); }
+  .issue-count:hover { background: color-mix(in srgb, currentColor 15%, transparent); }
+  .zero { color: var(--muted); }
+  @container monitor (max-width: 1000px) {
+    .session-list .session-stats.pid { display: none; }
+  }
+  @container monitor (max-width: 790px) {
+    .session-list .session-stats.cost { display: none; }
+    .direct { margin-left: 0; }
+  }
+</style>

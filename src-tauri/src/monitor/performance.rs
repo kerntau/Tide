@@ -1,10 +1,10 @@
 //! 按 Agent、模型和日志报告的渠道聚合近 10 分钟的性能样本。
 
 use crate::monitor::{
-    Activity, AgentKind, RecentEvent, Request, ACTIVE_SECS, ALERT_WINDOW_SECS, SLOW_MS,
+    requests::History, Activity, AgentKind, RecentEvent, ACTIVE_SECS, ALERT_WINDOW_SECS,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 
 /// 每项均值只采用有对应字段的样本，保留样本量以便判断覆盖率。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -51,7 +51,7 @@ pub struct Performance {
 
 pub(super) fn summarize(
     events: &VecDeque<RecentEvent>,
-    requests: &HashMap<(AgentKind, u64), &Request>,
+    requests: &History,
     now: i64,
     split_providers: bool,
 ) -> Vec<Performance> {
@@ -70,10 +70,12 @@ pub(super) fn summarize(
             continue;
         }
         let provider = super::group_provider(data.provider.as_deref(), split_providers);
-        let key = (event.agent.id(), &event.model, provider);
+        let request = requests.for_event(event);
+        let model = request.map_or(event.model.as_str(), |record| record.model_id());
+        let key = (event.agent.id(), model, provider);
         let row = groups.entry(key).or_insert_with(|| Performance {
             agent: event.agent.id().to_owned(),
-            model: event.model.clone(),
+            model: model.to_owned(),
             provider: provider.map(str::to_owned),
             ..Default::default()
         });
@@ -86,7 +88,6 @@ pub(super) fn summarize(
                 event.usage.cost.map(|cost| cost / baseline_minutes),
             );
         }
-        let request = event.key.and_then(|key| requests.get(&(event.agent, key)));
         let latency = event.latency_ms.or_else(|| request?.duration_ms);
         let first = data.first_token_ms.or_else(|| request?.first_ms);
         row.latency.add(latency, event.latency_ms.is_none());
@@ -101,12 +102,14 @@ pub(super) fn summarize(
             row.outcomes += 1;
             row.success_rate = Some(row.successes as f64 / row.outcomes as f64);
         }
-        row.errors += usize::from(event.error || outcome == Some(false));
-        row.slow += usize::from(latency.is_some_and(|ms| ms >= SLOW_MS));
-        row.retries += usize::from(data.activity == Activity::Retry);
-        row.limited += usize::from(data.activity == Activity::Limited || status == Some(429));
-        row.timeouts +=
-            usize::from(data.activity == Activity::Timeout || matches!(status, Some(408 | 504)));
+        // 与请求明细共用同一条记录的判断，不把只有整轮计时的事件计作第二次异常。
+        if let Some(record) = request {
+            row.errors += usize::from(record.failed());
+            row.slow += usize::from(record.slow());
+            row.retries += usize::from(record.activity == Activity::Retry);
+            row.limited += usize::from(record.limited());
+            row.timeouts += usize::from(record.timeout());
+        }
     }
     let mut rows: Vec<_> = groups.into_values().collect();
     // 同渠道同模型的前九分钟作为基线，排除冷启动和低额波动。
@@ -129,7 +132,7 @@ pub(super) fn alerts(rows: &[Performance], kind: AgentKind) -> Vec<String> {
         };
         let mut details = Vec::new();
         for (count, label) in [
-            (row.errors, "错误"),
+            (row.errors, "异常"),
             (row.limited, "限流"),
             (row.retries, "重试"),
             (row.timeouts, "超时"),

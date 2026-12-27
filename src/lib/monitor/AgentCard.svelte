@@ -3,39 +3,53 @@
   import Icon from "./Icon.svelte";
   import LiveTrends from "./LiveTrends.svelte";
   import type { LiveAgent } from "./agentOverview";
-  import { hitRatio, hitRate, modelName, displayModel, requestModel, priceBand, formatChineseNumber } from "./requestLog";
+  import { hitRatio, hitRate, modelName, displayModel, requestModel, priceBand } from "./requestLog";
   import {
     activityLabels, fmtAgo, fmtCost, fmtDuration, fmtInt, fmtLatency, fmtMemory, fmtPercent,
-    totalTokens, type Currency, type Snapshot,
+    totalTokens, type Currency, type Snapshot, type RequestWindow,
   } from "./types";
 
-  let { card, snapshot, currency, minutes, single, fullWidth, openAgent, openSession }: {
+  let { card, snapshot, currency, minutes, single, fullWidth, openAgent, openSession, openWindow }: {
     card: LiveAgent;
     snapshot: Snapshot;
     currency: Currency;
     minutes: number;
     single: boolean;
     fullWidth: boolean;
+    openWindow: (scope: RequestWindow) => void;
     openAgent: (agent: string) => void;
     openSession: (session: string, agent: string) => void;
   } = $props();
 
-  let { agent, current, recent, last, waiting } = $derived(card);
+  let { agent, current, recent } = $derived(card);
+  let pinnedId = $state("");
+  let pinned = $derived(recent.find(row => row.id === pinnedId));
+  let last = $derived(pinned ?? card.last);
   let request = $derived(last?.last_request);
-  let primary = $derived(current.find(s => s.activity === "waiting") ?? current.find(s => ["working", "tool"].includes(s.activity)) ?? current[0]);
-  let status = $derived(primary ? activityLabels[primary.activity] : "空闲");
-  let warning = $derived(waiting || ["limited", "retry", "error", "timeout", "interrupted"].includes(primary?.activity));
-  let idle = $derived(!current.length);
+  let status = $derived(last ? activityLabels[last.activity] : "空闲");
+  let warning = $derived(last && ["waiting", "limited", "retry", "error", "timeout", "interrupted"].includes(last.activity));
+  let idle = $derived(!current.length && !pinned);
+  let scope = $derived(pinned ?? agent);
+  let choices = $derived([...recent].sort((a, b) => a.first_activity - b.first_activity || a.id.localeCompare(b.id)));
+  let lastName = $derived(last ? [last.project, last.id.slice(0, 8)].filter(Boolean).join(" · ") : "");
+
+  function openSamples(since: number, until: number) {
+    openWindow({ since, until, agent: agent.id, session: pinned?.id });
+  }
   let showIdle = $state(false);
   let expanded = $derived(!idle || showIdle);
   let showSessions = $state<boolean | undefined>(undefined);
   let sessionsOpen = $derived(showSessions ?? single);
-  let sessions = $derived(idle ? recent : current);
+  let sessions = $derived.by(() => {
+    if (idle) return choices;
+    const visible = new Set(current);
+    return choices.filter(row => visible.has(row) || row === pinned);
+  });
   let context = $derived(last?.context);
   let ratio = $derived(context ? context.used / context.limit : 0);
-  let model = $derived(request && requestModel(request) ? displayModel(request) : last?.model || primary?.model);
+  let model = $derived(request && requestModel(request) ? displayModel(request) : last?.model);
   let cacheWindow = $state<"last" | "minute">("last");
-  let cache = $derived(cacheWindow === "last" ? request?.usage : agent.minute);
+  let cache = $derived(cacheWindow === "last" ? request?.usage : scope.minute);
   let hit = $derived(cache ? hitRatio(cache) : null);
   let input = $derived(cache ? cache.input + cache.cache_read + cache.cache_write : 0);
   let processes = $derived(agent.process_details);
@@ -56,29 +70,38 @@
         <span class="status" class:ok={!idle && !warning} class:caution={!!warning}>{status}</span>
       </div>
       <p class="subtitle">
-        {#if last?.project || primary?.project}{last?.project || primary?.project} · {/if}
-        {#if model}{modelName(model)} · {/if}{#if request?.rate}{priceBand(request.rate)} · {/if}{agent.sessions} 个活跃会话
-        {#if agent.last_activity} · {fmtAgo(agent.last_activity, snapshot.now)}更新{/if}
+        {#if model}{modelName(model)} · {/if}{#if request?.rate}{priceBand(request.rate)} · {/if}
+        {#if last}{lastName} · {fmtAgo(last.last_activity, snapshot.now)}更新{:else}暂无会话活动{/if}
       </p>
     </div>
+    {#if choices.length > 1 || pinned}
+      <select class="focus" aria-label={agent.name + " 固定会话"} value={pinned?.id ?? ""}
+        title={pinned ? "固定展示该会话的请求、缓存和趋势" : "跟随最新会话，趋势统计该 Agent 全部会话"}
+        onchange={event => pinnedId = event.currentTarget.value}>
+        <option value="">跟随最新会话</option>
+        {#each choices as row (row.id)}
+          <option value={row.id}>{row.project || modelName(row.model) || "会话"} · {row.id.slice(0, 8)}</option>
+        {/each}
+      </select>
+    {/if}
     {#if idle}
       <button class="action" aria-expanded={expanded} onclick={() => showIdle = !showIdle}>{expanded ? '收起' : '展开'}<Icon name="down" size={14} /></button>
     {/if}
-    <button class="action detail-link" onclick={() => openAgent(agent.id)}>请求明细 <Icon name="arrow" size={15} /></button>
+    <button class="action detail-link" onclick={() => pinned ? openSession(pinned.id, pinned.agent) : openAgent(agent.id)}>{pinned ? "会话请求" : "请求明细"} <Icon name="arrow" size={15} /></button>
   </header>
 
   {#if expanded}
-    <div class="indicators">
-      <div title="近 60 秒所有会话的输出量除以 60">
-        <span>输出吞吐量</span><strong class="accent">{agent.throughput.toFixed(1)} <small>tok/s</small></strong>
+    <div class="indicators" role="group" aria-label={lastName + " 的" + lastLabel}>
+      <div title={request ? lastLabel + "的估算费用" : "暂无响应记录"}>
+        <span>{lastLabel}费用</span><strong>{request ? fmtCost(request.usage.cost, currency) : "—"}</strong>
       </div>
       <div title="最近一次响应的输出速度，≈ 表示来自会话时间估算">
-        <span>生成速度</span><strong>{#if request?.speed != null}{estimated}{request.speed.toFixed(1)} <small>tok/s</small>{:else}—{/if}</strong>
+        <span>生成速度</span><strong class="accent">{#if request?.speed != null}{estimated}{request.speed.toFixed(1)} <small>tok/s</small>{:else}—{/if}</strong>
       </div>
       <div><span>首 Token</span><strong>{request?.first_ms != null ? estimated + fmtLatency(request.first_ms) : '—'}</strong></div>
       <div><span>请求耗时</span><strong class={{ caution: (request?.duration_ms ?? 0) >= 30000 }}>{request?.duration_ms != null ? estimated + fmtLatency(request.duration_ms) : '—'}</strong></div>
-      <div><span>最近输出</span><strong>{request ? fmtInt(request.usage.output) : '—'} <small>Token</small></strong></div>
-      <div title={'近 60 秒估算费用 ' + fmtCost(agent.minute.cost, currency)}><span>每分钟消耗</span><strong>{formatChineseNumber(totalTokens(agent.minute), { decimals: 2 })} <small>Token</small></strong></div>
+      <div><span>本次输出</span><strong>{#if request}{fmtInt(request.usage.output)} <small>Token</small>{:else}—{/if}</strong></div>
+
     </div>
     <div class="visuals">
       <div class="meters">
@@ -114,7 +137,8 @@
           <p class="remaining">剩余 {fmtInt(Math.max(0, context.limit - context.used))} Token · {last?.project || last?.id.slice(0, 8)}</p>
         {/if}
       </div>
-      <LiveTrends samples={agent.samples} now={snapshot.now} {minutes} />
+      <LiveTrends samples={agent.samples}
+        stream={pinned ? pinned.stream ?? -1 : undefined} now={snapshot.now} {minutes} open={openSamples} />
     </div>
   {/if}
 
@@ -124,7 +148,7 @@
       <span>CPU <b>{cpu}</b></span><span>内存 <b>{fmtMemory(memory)}</b></span>
       {#if Number.isFinite(start)}<span>已运行 <b>{fmtDuration(snapshot.now - start)}</b></span>{/if}
     {/if}
-    <span>今日 <b>{fmtCost(agent.today.cost, currency)}</b></span>
+    <span>{agent.name} 今日 <b>{fmtCost(agent.today.cost, currency)}</b></span>
     {#if sessions.length && expanded}
       <button class="action" aria-expanded={sessionsOpen} onclick={() => showSessions = !sessionsOpen}>
         {idle ? '近期会话' : '当前会话'} · {sessions.length} <Icon name="down" size={14} />
@@ -137,8 +161,13 @@
         <thead><tr><th>项目 / 会话</th><th>状态</th><th>模型</th><th class="num">吞吐量</th><th class="num">缓存命中</th><th class="num">近 60 秒用量</th><th class="num">今日费用</th><th></th></tr></thead>
         <tbody>
           {#each sessions as row (row.id)}
-            <tr>
-              <td title={row.id}><b>{row.project || row.id.slice(0, 8)}</b>{#if row.project}<small>{row.id.slice(0, 8)}</small>{/if}</td>
+            <tr class:focused={pinned === row}>
+              <td title={row.id}>
+                <button class="pin" aria-pressed={pinned === row} title={pinned === row ? "恢复跟随最新会话" : "固定查看该会话"}
+                  onclick={() => pinnedId = row === pinned ? "" : row.id}>
+                  <b>{row.project || row.id.slice(0, 8)}</b>{#if row.project}<small>{row.id.slice(0, 8)}</small>{/if}
+                </button>
+              </td>
               <td>{activityLabels[row.activity]}</td>
               <td title={row.last_request?.actual ?? row.model ?? ""}>{row.last_request ? displayModel(row.last_request) : modelName(row.model)}</td>
               <td class="num">{row.throughput.toFixed(1)} tok/s</td>
@@ -177,7 +206,10 @@
   }
   .detail-link { border-radius: 6px; padding: 5px 7px; color: var(--secondary); font-size: 12px }
   .detail-link:hover { color: var(--tide); background: var(--soft); text-decoration: none }
-  .indicators { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); background: var(--subtle); padding: 8px 0; border-block: var(--hairline) }
+  .focus { max-width: min(230px, 31cqw); font-size: 12px; text-overflow: ellipsis; }
+  .pin { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pin:hover, .pin[aria-pressed="true"] { color: var(--accent); }
+  .indicators { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); background: var(--subtle); padding: 8px 0; border-block: var(--hairline) }
   .indicators > div { padding: 0 var(--pad) }
   .indicators > div + div { border-left: var(--hairline) }
   .indicators span, .label span, .breakdown, footer { color: var(--secondary); font-size: 12px }
@@ -231,9 +263,9 @@
     .gauge { gap: 6px }
   }
   @container (max-width: 800px) {
-    .indicators { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 5px }
-    .indicators > div { padding: 0 var(--pad) }
-    .indicators > div:nth-child(4) { border: none }
+    .indicators > div { padding-inline: 7px; }
+    .indicators strong { font-size: 14px; }
+    .indicators span { font-size: 11px; }
     .visuals { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px }
     .visuals :global(.trend .legend) { gap: 4px 8px; font-size: 11px }
     .visuals :global(.trend .legend span) { gap: 4px }
@@ -243,6 +275,20 @@
     .seg button { padding: 3px 6px }
     footer { gap: 4px 10px; font-size: 11.5px }
     footer span { white-space: nowrap }
+  }
+  @container (max-width: 880px) {
+    .table-wrap :is(th, td) { padding-inline: 5px; font-size: 12px; }
+    .table-wrap td:nth-child(3) { max-width: 16cqw; }
+    .table-wrap :is(th, td):nth-child(7) { display: none; }
+  }
+  @container (max-width: 705px) {
+    .table-wrap :is(th, td):nth-child(6) { display: none; }
+    .table-wrap td:first-child { max-width: 20cqw; }
+  }
+  @container (max-width: 570px) {
+    .indicators strong { font-size: 13px; }
+    .indicators strong small { display: block; }
+    .indicators > div { padding-inline: 5px; }
   }
   @container (max-width: 515px) {
     .visuals { grid-template-columns: minmax(0, 1fr) }

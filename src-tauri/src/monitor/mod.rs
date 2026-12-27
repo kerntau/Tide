@@ -151,6 +151,12 @@ pub struct ModelUsage {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionSnapshot {
+    /// 仅在本次快照内关联趋势采样，避免向前端重复传输长会话标识。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream: Option<usize>,
+    /// 最近一次响应写入日志的毫秒时间，区别于请求发起时间。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_ms: Option<i64>,
     #[serde(default)]
     pub minute: Usage,
     #[serde(default)]
@@ -190,9 +196,11 @@ pub struct ContextUsage {
     pub limit: u64,
 }
 
-/// 同一秒内的输出和缓存统计。输入总数含缓存读取与写入，跨秒按 Token 加权。
+/// 同一会话同一秒内的输出和缓存统计。输入总数含缓存读取与写入，跨秒按 Token 加权。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UsageSample {
+    #[serde(default)]
+    pub stream: usize,
     pub ts: i64,
     pub output: u64,
     pub input_total: u64,
@@ -307,7 +315,7 @@ struct SessionState {
 
 #[derive(Debug, Clone)]
 struct RecentEvent {
-    key: Option<u64>,
+    request_index: Option<usize>,
     telemetry: parsers::Telemetry,
     latency_ms: Option<u64>,
     error: bool,
@@ -960,7 +968,7 @@ impl Monitor {
         }
         event.prepare_usage();
         self.changes = self.changes.wrapping_add(1);
-        self.requests.record(&event);
+        let request_index = self.requests.record(&event);
         let ts = event.ts;
         let agent = event.agent;
         let has_usage = event.usage.messages > 0;
@@ -1026,7 +1034,7 @@ impl Monitor {
         }
         if ts >= now - HOUR_SECS {
             self.recent.push_back(RecentEvent {
-                key: event.key,
+                request_index,
                 ts,
                 agent,
                 model: event.model,
@@ -1285,24 +1293,23 @@ impl Monitor {
         let mut hour_model: HashMap<(AgentKind, &str, Option<&str>), Usage> = HashMap::new();
         let mut session_usage: HashMap<(AgentKind, &str), Usage> = HashMap::new();
         let mut latest: HashMap<(AgentKind, &str), (i64, &Request)> = HashMap::new();
-        let requests = if need_sessions {
-            self.requests.by_key(&self.recent)
-        } else {
-            HashMap::new()
-        };
-        let mut performance = if need_sessions {
-            performance::summarize(&self.recent, &requests, now, split_providers)
+        let mut performance = if need_live {
+            performance::summarize(&self.recent, &self.requests, now, split_providers)
         } else {
             Vec::new()
         };
         let mut minute_usage: HashMap<AgentKind, Usage> = HashMap::new();
-        let mut samples: HashMap<AgentKind, BTreeMap<i64, UsageSample>> = HashMap::new();
+        let mut streams = HashMap::new();
+        let mut samples: HashMap<AgentKind, BTreeMap<(i64, usize), UsageSample>> = HashMap::new();
         for event in &self.recent {
             if event.ts > now || event.usage.messages == 0 {
                 continue;
             }
             let session = (event.agent, event.session.as_str());
-            if let Some(row) = event.key.and_then(|key| requests.get(&(event.agent, key))) {
+            if let Some(row) = need_sessions
+                .then(|| self.requests.for_event(event))
+                .flatten()
+            {
                 if latest
                     .get(&session)
                     .is_none_or(|(ts, prior)| (event.stamp(), row.index) > (*ts, prior.index))
@@ -1310,12 +1317,16 @@ impl Monitor {
                     latest.insert(session, (event.stamp(), row));
                 }
             }
-            if need_samples {
+            if need_samples && event.ts > hour_cutoff {
+                // 同秒并发响应必须先按会话区分，之后才能在界面任意切换单会话和合计。
+                let next = streams.len();
+                let stream = *streams.entry(session).or_insert(next);
                 let point = samples
                     .entry(event.agent)
                     .or_default()
-                    .entry(event.ts)
+                    .entry((event.ts, stream))
                     .or_default();
+                point.stream = stream;
                 point.ts = event.ts;
                 point.output += event.usage.output;
                 point.input_total +=
@@ -1536,6 +1547,8 @@ impl Monitor {
                 &mut inactive_sessions
             };
             list.push(SessionSnapshot {
+                stream: streams.get(&key).copied(),
+                response_ms: latest.get(&key).map(|(stamp, _)| *stamp),
                 has_requests: self.requests.has_session(session.agent, &session.id),
                 id: session.id.clone(),
                 agent: session.agent.id().to_string(),
@@ -2393,6 +2406,9 @@ mod tests {
         let session = &snapshot.active_sessions[0];
         assert_eq!(session.activity, Activity::Tool);
         assert_eq!(session.throughput, 2.0);
+        assert_eq!(session.stream, Some(codex.samples[0].stream));
+        assert_ne!(session.stream, snapshot.active_sessions[1].stream);
+        assert_eq!(session.response_ms.unwrap() / 1000, codex.samples[0].ts);
         assert_eq!(session.provider.as_deref(), Some("local"));
         assert_eq!(session.pid, None);
         assert_eq!(session.first_token_ms, Some(830));
@@ -2455,14 +2471,14 @@ mod tests {
             .iter()
             .find(|a| a.id == "claude-code")
             .unwrap();
-        assert!(claude.alerts.iter().any(|a| a.contains("错误")));
+        assert!(claude.alerts.iter().any(|a| a.contains("异常")));
         let pi = snapshot.agents.iter().find(|a| a.id == "pi").unwrap();
-        assert!(pi.alerts.iter().any(|a| a.contains("错误")));
+        assert!(pi.alerts.iter().any(|a| a.contains("异常")));
         assert!(!pi.alerts.iter().any(|a| a.contains("高延迟")));
         assert!(snapshot
             .performance
             .iter()
-            .any(|row| row.agent == "pi" && row.slow == 1));
+            .any(|row| row.agent == "pi" && row.errors == 1 && row.slow == 1));
 
         let _ = fs::remove_dir_all(&root);
     }

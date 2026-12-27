@@ -28,6 +28,7 @@ pub(crate) struct Query {
 #[derive(Default, Clone, Serialize)]
 pub(crate) struct Issues {
     failed: usize,
+    retry: usize,
     slow: usize,
     limited: usize,
     timeout: usize,
@@ -87,7 +88,7 @@ pub(super) struct Matches {
 }
 
 impl Request {
-    fn model_id(&self) -> &str {
+    pub(in crate::monitor) fn model_id(&self) -> &str {
         if !self.model.is_empty() {
             return &self.model;
         }
@@ -99,7 +100,7 @@ impl Request {
             .unwrap_or("未知模型")
     }
 
-    fn failed(&self) -> bool {
+    pub(in crate::monitor) fn failed(&self) -> bool {
         self.status.is_some_and(|s| s >= 400)
             || matches!(
                 self.activity,
@@ -111,7 +112,15 @@ impl Request {
             )
     }
 
-    fn slow(&self) -> bool {
+    pub(in crate::monitor) fn limited(&self) -> bool {
+        self.status == Some(429) || self.activity == Activity::Limited
+    }
+
+    pub(in crate::monitor) fn timeout(&self) -> bool {
+        matches!(self.status, Some(408 | 504)) || self.activity == Activity::Timeout
+    }
+
+    pub(in crate::monitor) fn slow(&self) -> bool {
         self.duration_ms.is_some_and(|ms| ms >= SLOW_MS)
     }
 
@@ -213,17 +222,20 @@ impl Issues {
     // 失败和慢请求可以重叠。各分类独立计数，任何一个筛选都不会重复返回同一行。
     fn matches(&mut self, row: &Request, issue: &str) -> bool {
         let failed = row.failed();
-        let limited = row.status == Some(429) || row.activity == Activity::Limited;
-        let timeout = matches!(row.status, Some(408 | 504)) || row.activity == Activity::Timeout;
+        let limited = row.limited();
+        let timeout = row.timeout();
+        let retry = row.activity == Activity::Retry;
         let unpriced = row.usage.messages > 0 && row.usage.cost.is_none();
         let slow = row.slow();
         self.failed += usize::from(failed);
         self.slow += usize::from(slow);
         self.limited += usize::from(limited);
+        self.retry += usize::from(retry);
         self.timeout += usize::from(timeout);
         self.unpriced += usize::from(unpriced);
         match issue {
             "failed" => failed,
+            "retry" => retry,
             "slow" => slow,
             "limited" => limited,
             "timeout" => timeout,
@@ -530,6 +542,24 @@ mod tests {
         );
         assert_eq!((issues.failed, issues.limited, issues.unpriced), (1, 1, 1));
         assert_eq!(page.analysis.trace[0].errors, 1);
+        h.rows[9].activity = Activity::Retry;
+        let retry = h.query(
+            Query {
+                end: h.len(),
+                issue: "retry".into(),
+                ..Default::default()
+            },
+            0,
+            None,
+        );
+        assert_eq!(
+            (
+                retry.count,
+                retry.rows[0].index,
+                retry.analysis.issues.failed
+            ),
+            (1, 9, 2)
+        );
     }
 
     #[test]

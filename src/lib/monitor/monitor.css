@@ -117,7 +117,7 @@
 
   .filters, .filters label { display: flex; align-items: center; gap: 8px; color: var(--secondary); font-size: 12px }
   .filters input { accent-color: var(--accent); margin: 0; cursor: var(--cursor-action) }
-  .filters select {
+  .filters select, &.agent-view select {
     color: var(--secondary);
     background: var(--paper);
     border: var(--hairline);
@@ -126,8 +126,13 @@
     font: inherit;
     height: 28px;
   }
-  .filters select:hover { color: var(--ink); border-color: var(--muted) }
-  .filters label, .filters select { cursor: var(--cursor-action) }
+  .filters select:hover, &.agent-view select:hover { color: var(--ink); border-color: var(--muted) }
+  .filters label, .filters select, &.agent-view select { cursor: var(--cursor-action) }
+  &.agent-view select { padding: 0 6px; font-size: 12px; }
+  &.agent-view .table-wrap table { min-width: 0; }
+  &.agent-view .table-wrap :is(th, td) { white-space: nowrap; }
+  &.agent-view .table-wrap .focused td { background: color-mix(in srgb, var(--accent) 6%, var(--paper)); }
+  &.agent-view .table-wrap .focused td:first-child { box-shadow: 1px 0 var(--line), inset 2px 0 var(--accent); }
   .live .note { font-size: 12px; color: var(--muted); padding: 10px var(--pad); border-top: var(--hairline) }
   .live .warning { background: color-mix(in srgb, var(--amber) 12%, var(--paper)); color: var(--amber) }
   .live .failed { color: var(--red) }
@@ -151,8 +156,7 @@
   }
   .session-list .detail .wide { grid-column: 1 / -1 }
   .session-list .detail code { color: var(--ink); overflow-wrap: anywhere }
-  .session-list .detail .session-link { margin-left: 14px }
-  .session-list .session-stats { width: clamp(110px, 11vw, 175px); overflow: hidden }
+  .session-list .session-stats { width: clamp(88px, 8.3vw, 148px); overflow: hidden }
   .session-list .session-stats b { font-size: 14px; color: var(--ink); font-weight: 600 }
   .session-list .session-stats small { text-overflow: ellipsis; overflow: hidden; white-space: nowrap }
   .session-list, .agent-list { display: flex; flex-direction: column }
@@ -248,6 +252,7 @@
     .readings > div { padding: 0 9px }
     .readings p { font-size: 11px }
     .readings small { font-size: 11px }
+    .readings.overview .cache-read { display: none; }
     .readings.overview > div > span { flex-wrap: wrap; row-gap: 0 }
     .table-wrap td, .table-wrap th { padding-inline: 6px }
     .session-list .detail { margin-left: 59px }

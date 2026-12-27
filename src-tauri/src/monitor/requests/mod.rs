@@ -143,7 +143,14 @@ impl Request {
             duration_ms,
             estimated,
             status: meta.status,
-            activity: e.telemetry.activity,
+            activity: match e.telemetry.activity {
+                state @ (Activity::Timeout
+                | Activity::Retry
+                | Activity::Limited
+                | Activity::Interrupted) => state,
+                _ if e.error || e.telemetry.success == Some(false) => Activity::Error,
+                state => state,
+            },
             speed: None,
         };
         row.speed = row.output_speed();
@@ -282,17 +289,21 @@ impl History {
             .collect()
     }
 
-    pub fn record(&mut self, e: &Event) {
+    /// 以追加时的物理下标关联近期事件，切换展示范围后仍然有效。
+    pub(super) fn record(&mut self, e: &Event) -> Option<usize> {
         if e.usage.messages == 0 && !e.error {
-            return;
+            return None;
         }
         if e.agent == AgentKind::ClaudeDesktop {
             self.observe_claude_route(e);
         }
         let index = self.rows.len();
         let row = Request::from_event(e, index);
-        if let Some(key) = e.key {
-            self.keys.insert((e.agent, key), index);
+        // 只有 Claude 的分段响应需要在后续写入时按原始键补齐结束时间。
+        if matches!(e.agent, AgentKind::ClaudeCode | AgentKind::ClaudeDesktop) {
+            if let Some(key) = e.key {
+                self.keys.insert((e.agent, key), index);
+            }
         }
         self.sessions
             .entry(e.agent.id())
@@ -316,6 +327,7 @@ impl History {
         }
         self.rows.push(row);
         self.index_visible(index);
+        Some(index)
     }
 
     pub fn has_session(&self, agent: AgentKind, id: &str) -> bool {
@@ -367,22 +379,9 @@ impl History {
         }
     }
 
-    /// 只查悬浮球当前会话的一条请求，避免每次采样重建索引。
+    /// 查找已去重的响应，支持没有原生响应标识的本地记录。
     pub(super) fn for_event(&self, event: &super::RecentEvent) -> Option<&Request> {
-        self.rows.get(*self.keys.get(&(event.agent, event.key?))?)
-    }
-
-    pub fn by_key(
-        &self,
-        events: &std::collections::VecDeque<crate::monitor::RecentEvent>,
-    ) -> HashMap<(AgentKind, u64), &Request> {
-        events
-            .iter()
-            .filter_map(|event| {
-                let key = (event.agent, event.key?);
-                Some((key, self.for_event(event)?))
-            })
-            .collect()
+        self.rows.get(event.request_index?)
     }
 
     pub fn latest(&self) -> Vec<Request> {

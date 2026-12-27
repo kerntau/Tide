@@ -14,6 +14,7 @@
     fmtCost,
     fmtInt,
     type Currency,
+    type RequestWindow,
     totalTokens,
     type Snapshot,
   } from "./types";
@@ -53,9 +54,13 @@
     navigate("requests");
   }
 
-  function openMinute(minute: number) {
-    requestLog.filterMinute(minute, liveAgent);
+  function openWindow(scope: RequestWindow) {
+    requestLog.filterWindow(scope);
     navigate("requests");
+  }
+
+  function openMinute(minute: number) {
+    openWindow({ since: minute, until: minute + 60, agent: liveAgent });
   }
 
   /** 快捷操作可直接定位异常或等待搜索输入。 */
@@ -111,7 +116,7 @@
     <RequestLog {splitProviders} bind:this={requestLog} visible={!background && page === "requests"} {snapshot} {currency} />
   </section>
   {#if page === 'agents'}
-    <AgentOverview {snapshot} {agents} {currency} {openSession} openAgent={(id) => openHistory('', id)} />
+    <AgentOverview {snapshot} {agents} {currency} {openSession} {openWindow} openAgent={(id) => openHistory('', id)} />
   {:else if page === 'live'}
     {#if alerts.length}
       <details class="alerts panel">
@@ -131,7 +136,7 @@
       </div>
       <div>
         <span title="近 60 秒有活动的会话">活跃会话
-          {#if issues}<span class="issues">近 10 分钟 {issues} 次错误</span>{/if}
+          {#if issues}<span class="issues">近 10 分钟 {issues} 条异常</span>{/if}
         </span>
         <strong>{snapshot.totals.sessions}</strong>
         <p>{working} 个处理中 · {waiting} 个待确认</p>
@@ -147,11 +152,11 @@
           {fmtCompact(todayTokens)}
           {#if snapshot.totals.today.cost != null}<small>约 {fmtCost(snapshot.totals.today.cost, currency)}</small>{/if}
         </strong>
-        <p>输入 {fmtCompact(snapshot.totals.today.input)} · 输出 {fmtCompact(snapshot.totals.today.output)} · 缓存读 {fmtCompact(snapshot.totals.today.cache_read)}</p>
+        <p>输入 {fmtCompact(snapshot.totals.today.input)} · 输出 {fmtCompact(snapshot.totals.today.output)}<span class="cache-read"> · 缓存读 {fmtCompact(snapshot.totals.today.cache_read)}</span></p>
       </div>
     </section>
 
-    <LiveMonitor {snapshot} {agents} {currency} {openSession} bind:selected={liveAgent} />
+    <LiveMonitor {snapshot} {agents} {currency} {openSession} {openWindow} bind:selected={liveAgent} />
     <Trend {agents} {openMinute} agent={liveAgent} buckets={liveAgent ? agents.find((a) => a.id === liveAgent)?.trend ?? [] : snapshot.trend} />
   {:else if page === 'history'}
     <Heatmap {snapshot} {agents} bind:selected bind:period {openHistory} />

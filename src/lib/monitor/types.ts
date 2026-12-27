@@ -59,7 +59,18 @@ export const activityLabels = {
   timeout: "超时", error: "出错", quiet: "长时间无更新", idle: "空闲",
 };
 
+/** 时间区间以本地日志的计入时间为准，起始秒包含在内，截止秒不包含。 */
+export type RequestWindow = {
+  since: number;
+  until: number;
+  agent: string;
+  session?: string;
+  model?: string;
+  issue?: string;
+};
+
 export type UsageSample = {
+  stream?: number;
   ts: number;
   output: number;
   input_total: number;
@@ -88,6 +99,8 @@ export type AgentSnapshot = {
 };
 
 export type SessionSnapshot = {
+  stream?: number;
+  response_ms?: number;
   minute: Usage;
   last_request?: RequestRow | null;
   context?: { used: number; limit: number; } | null;
@@ -170,7 +183,7 @@ export type HistoryPage = {
   rows: RequestRow[];
   agents: string[];
   models: string[];
-  issues: Record<"failed" | "timeout" | "limited" | "slow" | "unpriced", number>;
+  issues: Record<"failed" | "retry" | "timeout" | "limited" | "slow" | "unpriced", number>;
   trace: { time: number; count: number; index: number; tokens: number; errors: number; slow: number }[];
   totals: {
     total: number; input: number; read: number; output: number;
@@ -261,7 +274,7 @@ export function fmtCost(cost: number | null, currency: Currency): string {
   const amount = currency === "CNY" ? cost * CNY_RATE : cost;
   const symbol = currency === "CNY" ? "¥" : "$";
   if (amount > 0 && amount < 0.000005) return "<" + symbol + "0.00001";
-  return symbol + amount.toFixed(amount > 0 && amount < 0.001 ? 5 : 3);
+  return symbol + amount.toFixed(amount > 0 && amount < 0.001 ? 5 : amount > 0 && amount < 1 ? 3 : 2);
 }
 
 /** 将 0 至 1 的比例换算为百分比。 */
@@ -270,6 +283,7 @@ export { formatRatio as fmtPercent } from "../utils/tokenCount.js";
 /** 以采样时间为基准展示距离上次活动的时长。 */
 export function fmtAgo(ts: number, now: number): string {
   const seconds = Math.max(0, now - ts);
+  if (seconds < 1) return "刚刚";
   if (seconds < 60) return `${seconds} 秒前`;
   if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟前`;
   if (seconds < 86400) return `${Math.floor(seconds / 3600)} 小时前`;
