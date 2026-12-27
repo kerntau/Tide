@@ -184,6 +184,9 @@
                   <td>
                     <div class="model-name" title={m.model + " · 占总量 " + share.toFixed(2) + "%"}>
                       <b>{modelName(m.model)}</b>
+                      {#if m.usage.cost == null && m.agents.includes("claude-desktop") && snapshot.model_hints?.[m.model]}
+                        <div class="row-sub" title="本机其他同名请求的返回型号，仅供参考，未计入费用">参考 · {modelName(snapshot.model_hints[m.model])}</div>
+                      {/if}
                       {#if m.provider}<div class="row-sub" title={m.provider}>{m.provider}</div>{/if}
                       <span class="bar"><i style:width={share + "%"}></i></span>
                     </div>

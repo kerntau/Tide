@@ -34,6 +34,16 @@ describe("桌面版权限范围", () => {
     expect(backend).not.toMatch(/mod (?:rate_limits|secrets|refresh|updater);/);
   });
 
+  it("更新仅由主窗口手动触发，使用本仓库的签名版本", () => {
+    const access = JSON.parse(readRepoFile("src-tauri/capabilities/updates.json"));
+    const { updater } = JSON.parse(readRepoFile("src-tauri/tauri.conf.json")).plugins;
+    expect(access.windows).toEqual(["main"]);
+    expect(access.permissions).toEqual(["updater:allow-check", "updater:allow-download", "updater:allow-install"]);
+    expect(updater.requireSignedVersion).toBe(true);
+    expect(updater.endpoints).toEqual(["https://github.com/kerntau/Tide/releases/latest/download/latest.json"]);
+    expect(Buffer.from(updater.pubkey, "base64").toString()).toContain("public key");
+  });
+
   it("两个窗口启动时都不触发账号或凭据初始化", () => {
     for (const path of ["src/App.svelte", "src/float-ball.ts", "src/lib/components/float-ball/FloatBall.svelte"]) {
       const source = readRepoFile(path);

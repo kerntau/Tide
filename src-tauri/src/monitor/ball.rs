@@ -12,6 +12,12 @@ pub(crate) struct BallSummary {
     pub(super) throughput: f64,
     sessions: usize,
     pub(super) agent: Option<&'static str>,
+    pub(super) model: Option<String>,
+    provider: Option<String>,
+    rate: Option<super::pricing::Rate>,
+    price_issue: Option<super::pricing::PriceIssue>,
+    last_cost: Option<f64>,
+    turn_summary: bool,
     pub(super) context_rate: Option<f64>,
     pub(super) last_input: Option<u64>,
     last_activity: Option<i64>,
@@ -61,19 +67,36 @@ impl Monitor {
                 recent_tokens += event.usage.total_tokens();
                 output += event.usage.output;
             }
-            if current.is_some_and(|s| s.agent == event.agent && s.id == event.session)
-                && latest.is_none_or(|(ts, _)| event.ts >= ts)
-            {
-                latest = Some((event.ts, &event.usage));
+            if current.is_some_and(|s| s.agent == event.agent && s.id == event.session) {
+                let stamp = event
+                    .telemetry
+                    .request
+                    .end
+                    .filter(|ms| ms / 1000 == event.ts)
+                    .unwrap_or_else(|| event.ts.saturating_mul(1000));
+                if latest.is_none_or(|(ts, _)| stamp >= ts) {
+                    latest = Some((stamp, event));
+                }
             }
         }
-        let usage = latest.map(|(_, usage)| usage);
+        let last = latest.map(|(_, event)| event);
+        let usage = last.map(|event| &event.usage);
         BallSummary {
             today_tokens,
             recent_tokens,
             throughput: output as f64 / SPEED_SECS as f64,
             sessions,
             agent: current.map(|s| s.agent.id()),
+            model: last
+                .map(|e| e.model.clone())
+                .or_else(|| current.and_then(|s| s.model.clone())),
+            provider: last
+                .map(|e| e.telemetry.provider.clone())
+                .unwrap_or_else(|| current.and_then(|s| s.provider.clone())),
+            rate: last.and_then(|e| e.telemetry.rate),
+            price_issue: last.and_then(|e| e.telemetry.price_issue),
+            last_cost: usage.and_then(|u| u.cost),
+            turn_summary: last.is_some_and(|e| e.telemetry.turn_summary),
             last_activity: current.map(|s| s.last_activity),
             cache_hit_rate: usage.and_then(|u| u.cache_hit_rate()),
             last_input: usage

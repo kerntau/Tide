@@ -13,6 +13,8 @@ on:
 jobs:
   # ── Build on each platform ───────────────────────────────────────────────────
   build:
+    # 未配置远程签名时使用本地签名包，避免自动发布覆盖已校验的更新清单。
+    if: vars.TAURI_SIGNING_PUBLIC_KEY != ''
     permissions:
       contents: read
     strategy:

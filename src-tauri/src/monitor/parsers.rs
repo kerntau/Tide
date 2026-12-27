@@ -15,6 +15,7 @@ use std::hash::{Hash, Hasher};
 
 use serde_json::Value;
 
+use crate::monitor::pricing::{PriceIssue, Service};
 use crate::monitor::requests::{label, millis, CodexState, Metadata};
 use crate::monitor::Usage;
 
@@ -205,7 +206,8 @@ pub struct Telemetry {
     pub(crate) code_summary: bool,
     /// 长时写入是总写入量中的一部分，Claude 为 1 小时，OpenAI 为 12 小时。
     pub(crate) long_write: u64,
-    pub(crate) fast: bool,
+    pub(crate) service: Service,
+    pub(crate) price_issue: Option<PriceIssue>,
     pub(crate) rate: Option<super::pricing::Rate>,
     pub(crate) request: Metadata,
     pub activity: Activity,
@@ -235,6 +237,7 @@ pub struct Event {
 #[derive(Debug, Default)]
 pub struct ParseState {
     pub(crate) codex: CodexState,
+    codex_service: Service,
     pub(crate) context: Option<crate::monitor::ContextUsage>,
     // Desktop 的 Code 模式与命令行共用项目日志，只有部分行带入口标记。
     pub(crate) claude_source: Option<AgentKind>,
@@ -430,7 +433,6 @@ fn event(
     model: &str,
     usage: Usage,
     error: bool,
-    latency_ms: Option<u64>,
 ) -> Event {
     Event {
         ts,
@@ -450,7 +452,7 @@ fn event(
             ..Default::default()
         },
         error,
-        latency_ms,
+        latency_ms: None,
         key: None,
     }
 }
@@ -486,12 +488,29 @@ impl Event {
         self.model = super::pricing::model_id(model);
         if self.usage.messages > 0 {
             meta.long_write = meta.long_write.min(self.usage.cache_write);
-            meta.rate = super::pricing::quote(&self.model, &self.usage, self.ts, meta.fast);
+            let quote = super::pricing::quote(
+                &self.model,
+                &self.usage,
+                self.ts,
+                meta.service,
+                meta.turn_summary,
+            );
+            meta.rate = quote.ok();
+            meta.price_issue = quote.err();
             self.usage.cost = meta
                 .rate
                 .map(|rate| rate.cost(&self.usage, meta.long_write));
         }
     }
+}
+
+// 优先响应内的服务档位，其次读取用量明细和请求记录。缺失字段不跨轮次继承。
+fn service_tier(values: &[&Value], fallback: Service) -> Service {
+    values
+        .iter()
+        .find_map(|v| v.as_str().filter(|s| !s.is_empty() && *s != "auto"))
+        .map(Service::from_log)
+        .unwrap_or(fallback)
 }
 
 fn activity_event(
@@ -513,7 +532,6 @@ fn activity_event(
         state.model_hint.as_deref().unwrap_or(""),
         Usage::default(),
         error,
-        None,
     );
     record.telemetry.activity = activity;
     record.telemetry.success = None;
@@ -586,7 +604,6 @@ fn parse_claude(
                     model,
                     Usage::default(),
                     true,
-                    None,
                 );
                 out.telemetry.request.requested = label(&value["requestedModel"]);
                 if let Some(id) = value["uuid"].as_str() {
@@ -632,10 +649,12 @@ fn parse_claude(
                 model,
                 usage,
                 false,
-                None,
             );
             out.telemetry.long_write = long_write;
-            out.telemetry.fast = usage_value["speed"] == "fast";
+            out.telemetry.service = service_tier(
+                &[&usage_value["speed"], &usage_value["service_tier"]],
+                Service::Standard,
+            );
             if let Some(source) =
                 provider(message.get("provider")).or_else(|| provider(value.get("provider")))
             {
@@ -715,6 +734,7 @@ fn parse_codex(
     let ts = parse_ts(value.get("timestamp")).unwrap_or(fallback_ts);
     match kind {
         "session_meta" => {
+            state.codex_service = Service::Standard;
             state.provider = provider(payload.and_then(|p| p.get("model_provider")));
             if let Some(cwd) = payload.and_then(|p| p.get("cwd")).and_then(Value::as_str) {
                 state.project = basename(cwd);
@@ -728,6 +748,8 @@ fn parse_codex(
             None
         }
         "turn_context" => {
+            state.codex_service =
+                service_tier(&[&value["payload"]["service_tier"]], Service::Standard);
             if let Some(cwd) = payload.and_then(|p| p.get("cwd")).and_then(Value::as_str) {
                 state.project = basename(cwd);
             }
@@ -737,6 +759,9 @@ fn parse_codex(
                 }
                 state.model_hint = Some(model.to_string());
             }
+            if let Some(source) = provider(value["payload"].get("model_provider")) {
+                state.provider = Some(source);
+            }
             None
         }
         "token_usage_record" => {
@@ -744,15 +769,12 @@ fn parse_codex(
             if let Some(session) = payload.get("session_id").and_then(Value::as_str) {
                 state.session_id = Some(session.to_string());
             }
-            let model = payload
-                .get("model")
-                .and_then(Value::as_str)
-                .or(state.model_hint.as_deref())
-                .unwrap_or("");
-            if model.is_empty() {
-                return None;
-            }
-            let model = model.to_owned();
+            let model = label(&payload["response"]["model"])
+                .or_else(|| label(&payload["actual_model"]))
+                .or_else(|| label(&payload["model"]))
+                .or_else(|| label(&payload["sent_model"]))
+                .or_else(|| state.model_hint.clone())
+                .unwrap_or_else(|| "未知模型".to_owned());
             let response_id = payload
                 .get("response_id")
                 .and_then(Value::as_str)
@@ -778,13 +800,25 @@ fn parse_codex(
                 &model,
                 usage,
                 false,
-                None,
             );
             out.telemetry.request = state.codex.finish(value, true);
             out.telemetry.long_write = long_write;
-            out.telemetry.fast =
-                payload["service_tier"] == "fast" || usage_value["speed"] == "fast";
-            if let Some(source) = provider(payload.get("model_provider")) {
+            out.telemetry.service = service_tier(
+                &[
+                    &payload["response"]["service_tier"],
+                    &usage_value["speed"],
+                    &usage_value["service_tier"],
+                    &payload["service_tier"],
+                ],
+                state.codex_service,
+            );
+            let request = &mut out.telemetry.request;
+            request.requested = label(&payload["requested_model"])
+                .or_else(|| request.requested.take())
+                .or_else(|| label(&payload["model"]));
+            if let Some(source) = provider(payload["response"].get("model_provider"))
+                .or_else(|| provider(payload.get("model_provider")))
+            {
                 out.telemetry.provider = Some(source);
             }
             out.latency_ms = payload["duration_ms"].as_u64();
@@ -811,9 +845,18 @@ fn parse_codex(
                     state.context = (limit > 0 && used > 0)
                         .then_some(crate::monitor::ContextUsage { used, limit });
                 }
-                let (usage, long_write, meta) = state.codex.legacy(value)?;
-                let model = data["info"]["model"]
-                    .as_str()
+                let (usage, long_write, mut meta) = state.codex.legacy(value)?;
+                meta.actual = meta
+                    .actual
+                    .or_else(|| label(&info["actual_model"]))
+                    .or_else(|| label(&info["response"]["model"]))
+                    .or_else(|| label(&last["model"]));
+                meta.sent = meta.sent.or_else(|| label(&info["sent_model"]));
+                let model = meta
+                    .actual
+                    .as_deref()
+                    .or_else(|| info["model"].as_str().filter(|s| !s.is_empty()))
+                    .or(meta.sent.as_deref())
                     .or(state.model_hint.as_deref())
                     .unwrap_or("未知模型");
                 let mut out = event(
@@ -824,7 +867,6 @@ fn parse_codex(
                     model,
                     usage,
                     false,
-                    None,
                 );
                 out.key = Some(hash_id(&format!(
                     "codex-count:{}:{}:{}:{}",
@@ -832,7 +874,21 @@ fn parse_codex(
                 )));
                 out.telemetry.request = meta;
                 out.telemetry.long_write = long_write;
-                out.telemetry.fast = info["service_tier"] == "fast" || last["speed"] == "fast";
+                out.telemetry.service = service_tier(
+                    &[
+                        &info["response"]["service_tier"],
+                        &last["speed"],
+                        &last["service_tier"],
+                        &info["service_tier"],
+                        &data["service_tier"],
+                    ],
+                    state.codex_service,
+                );
+                if let Some(source) = provider(info.get("model_provider"))
+                    .or_else(|| provider(data.get("model_provider")))
+                {
+                    out.telemetry.provider = Some(source);
+                }
                 return Some(out);
             }
             let activity = match data.get("type")?.as_str()? {
@@ -976,8 +1032,8 @@ fn parse_pi(
                 model,
                 usage,
                 is_error,
-                latency_ms,
             );
+            out.latency_ms = latency_ms;
             out.telemetry.provider = provider(message.get("provider"));
             out.telemetry.request.effort = label(&message["thinkingLevel"]);
             out.telemetry.request.actual = label(&message["model"]);
@@ -1115,8 +1171,8 @@ fn parse_pi_desktop(
                 model,
                 usage,
                 is_error,
-                latency_ms,
             );
+            out.latency_ms = latency_ms;
             out.telemetry = desktop_telemetry(usage_value, stop, is_error);
             out.key = Some(hash_id(&dedupe));
             Some(out)
@@ -1165,7 +1221,6 @@ fn parse_pi_desktop(
                 model,
                 usage,
                 false,
-                None,
             );
             out.key = Some(hash_id(&dedupe));
             Some(out)
@@ -1252,7 +1307,6 @@ fn parse_dsh(
                 model,
                 usage,
                 false,
-                None,
             );
             out.telemetry.request.requested = state.model_hint.clone();
             out.telemetry.request.actual = label(&value["data"]["message"]["source"]["model"]);
@@ -1323,12 +1377,17 @@ fn parse_claude_desktop(
             model,
             usage,
             is_error,
-            None,
         );
         ev.session_id = session_id.clone();
         ev.telemetry.turn_summary = true;
         ev.telemetry.long_write = u64_at(usage_value, "cacheWrite1hTokens");
-        ev.telemetry.fast = usage_value["speed"] == "fast";
+        ev.telemetry.service = service_tier(
+            &[&usage_value["speed"], &usage_value["service_tier"]],
+            Service::Standard,
+        );
+        ev.telemetry.request.requested = Some(model.clone());
+        ev.telemetry.request.actual =
+            label(&usage_value["actualModel"]).or_else(|| label(&usage_value["responseModel"]));
         ev.telemetry.provider =
             provider(usage_value.get("provider")).or_else(|| provider(value.get("provider")));
         ev.telemetry.code_summary = surface == "code";
@@ -1365,7 +1424,6 @@ fn parse_antigravity(
                 "",
                 Usage::default(),
                 true,
-                None,
             ));
         }
         return None;
@@ -1415,7 +1473,6 @@ fn parse_antigravity(
         model,
         usage,
         false,
-        None,
     );
     out.key = Some(hash_id(&dedupe));
     Some(out)
@@ -1539,8 +1596,8 @@ fn parse_copilot(
                 model,
                 usage,
                 false,
-                latency_ms,
             );
+            out.latency_ms = latency_ms;
             out.key = Some(hash_id(&dedupe));
             Some(out)
         }
@@ -1552,7 +1609,6 @@ fn parse_copilot(
             "",
             Usage::default(),
             true,
-            None,
         )),
         "session.shutdown" => {
             if value.pointer("/data/shutdownType").and_then(Value::as_str) == Some("error") {
@@ -1564,7 +1620,6 @@ fn parse_copilot(
                     "",
                     Usage::default(),
                     true,
-                    None,
                 ))
             } else {
                 None
@@ -1578,6 +1633,39 @@ fn parse_copilot(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn codex_prices_each_returned_model_independently() {
+        let mut state = ParseState::default();
+        let mut parse = |row| parse_value(AgentKind::Codex, &row, &mut state, "s", 1);
+        parse(json!({"type":"turn_context","payload":{"model":"alias","service_tier":"priority"}}));
+        let mut first = parse(json!({"type":"token_usage_record","payload":{
+            "response_id":"a","response":{"model":"gpt-6.3-astra","model_provider":"one"},
+            "usage":{"input_tokens":300000,"cached_input_tokens":200000}
+        }}))
+        .unwrap();
+        first.prepare_usage();
+        assert_eq!(first.model, "gpt-6.3-astra");
+        assert_eq!(first.telemetry.request.requested.as_deref(), Some("alias"));
+        assert_eq!(first.telemetry.provider.as_deref(), Some("one"));
+        assert_eq!(first.usage.cost, Some(3.52));
+        let mut next = parse(json!({"type":"token_usage_record","payload":{
+            "response_id":"b","model":"alias","actual_model":"gpt-6.2-sol","service_tier":"default",
+            "usage":{"input_tokens":100000}
+        }}))
+        .unwrap();
+        next.prepare_usage();
+        assert_eq!(next.model, "gpt-6.2-sol");
+        assert_eq!(next.usage.cost, Some(0.2));
+        parse(json!({"type":"turn_context","payload":{"model":"other"}}));
+        let mut unknown = parse(json!({"type":"token_usage_record","payload":{
+            "response_id":"c","model":"gpt-6.3-astra","response":{"model":"private-model"},
+            "usage":{"input_tokens":123}
+        }}))
+        .unwrap();
+        unknown.prepare_usage();
+        assert_eq!(unknown.usage.cost, None);
+    }
 
     #[test]
     fn claude_dedupes_by_message_id_and_reads_usage() {
@@ -1682,7 +1770,7 @@ mod tests {
             (1000, 4000, 7000, 2000)
         );
         assert_eq!(u.total_tokens(), 12000);
-        let cost = super::super::pricing::quote("gpt-6.3-astra", &u, 0, false)
+        let cost = super::super::pricing::quote("gpt-6.3-astra", &u, 0, Service::Standard, false)
             .unwrap()
             .cost(&u, long);
         assert!((cost - 0.0996).abs() < 1e-12);

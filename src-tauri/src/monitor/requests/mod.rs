@@ -20,6 +20,8 @@ pub struct Request {
     pub(crate) long_write: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) rate: Option<super::pricing::Rate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) price_issue: Option<super::pricing::PriceIssue>,
     #[serde(skip)]
     turn: Option<String>,
     #[serde(skip)]
@@ -107,6 +109,7 @@ impl Request {
             recorded_at: e.ts,
             long_write: e.telemetry.long_write,
             rate: e.telemetry.rate,
+            price_issue: e.telemetry.price_issue,
             model: e.model.clone(),
             turn: meta.turn.clone(),
             end: meta.end,
@@ -124,11 +127,7 @@ impl Request {
             project: e.project.clone(),
             requested,
             sent: meta.sent.clone(),
-            actual: if e.telemetry.turn_summary {
-                Some(e.model.clone())
-            } else {
-                meta.actual.clone()
-            },
+            actual: meta.actual.clone(),
             provider: e.telemetry.provider.clone(),
             effort: meta.effort.clone(),
             usage: e.usage.clone(),
@@ -181,6 +180,9 @@ pub struct DailyUsage {
 #[derive(Default)]
 pub(crate) struct History {
     rows: Vec<Request>,
+    // 仅用于展示历史别名的旁证。存在多个返回型号时永久标为歧义。
+    claude_routes: HashMap<String, Option<(String, u32)>>,
+    unresolved_turns: HashSet<String>,
     pending_codex: Vec<usize>,
     selected: Option<HashSet<String>>,
     visible: Vec<usize>,
@@ -226,9 +228,54 @@ impl History {
         self.visible.iter().map(|&index| &self.rows[index])
     }
 
+    fn observe_claude_route(&mut self, e: &Event) {
+        if e.usage.messages == 0 || e.error {
+            return;
+        }
+        if e.telemetry.turn_summary {
+            if e.telemetry.price_issue == Some(super::pricing::PriceIssue::UnknownModel) {
+                self.unresolved_turns.insert(e.model.clone());
+            }
+            return;
+        }
+        let route = &e.telemetry.request;
+        let (Some(requested), Some(_)) = (&route.requested, &route.actual) else {
+            return;
+        };
+        let alias = super::pricing::model_id(requested);
+        let observed = self
+            .claude_routes
+            .entry(alias)
+            .or_insert_with(|| Some((e.model.clone(), 0)));
+        if let Some((model, count)) = observed {
+            if model == &e.model && e.telemetry.rate.is_some() {
+                *count = count.saturating_add(1);
+            } else {
+                *observed = None;
+            }
+        }
+    }
+
+    /// 仅在同一桌面客户端有多笔一致的响应记录时提示，绝不改写历史的计费型号。
+    pub(super) fn model_hints(&self) -> HashMap<String, String> {
+        if !self.includes(AgentKind::ClaudeDesktop.id()) {
+            return HashMap::new();
+        }
+        self.unresolved_turns
+            .iter()
+            .filter_map(|alias| {
+                let (name, count) = self.claude_routes.get(alias)?.as_ref()?;
+                (*count >= 2 && name != alias).then(|| (alias.clone(), name.clone()))
+            })
+            .collect()
+    }
+
     pub fn record(&mut self, e: &Event) {
         if e.usage.messages == 0 && !e.error {
             return;
+        }
+        if e.agent == AgentKind::ClaudeDesktop {
+            self.observe_claude_route(e);
         }
         let index = self.rows.len();
         let row = Request::from_event(e, index);

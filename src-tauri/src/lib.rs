@@ -119,17 +119,20 @@ pub fn run() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| restore(app)));
     }
     builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState::default())
         .setup(|app| {
             let show = MenuItemBuilder::with_id("show", "打开 Tide").build(app)?;
             let agents = MenuItemBuilder::with_id("agents", "Agent 速览").build(app)?;
             let ball = MenuItemBuilder::with_id("ball", "切换悬浮球").build(app)?;
+            let update = MenuItemBuilder::with_id("update", "检查更新").build(app)?;
             let quit = MenuItemBuilder::with_id("quit", "退出 Tide").build(app)?;
             let menu = MenuBuilder::new(app)
                 .item(&show)
                 .item(&agents)
                 .item(&ball)
                 .separator()
+                .item(&update)
                 .item(&quit)
                 .build()?;
             let icon = app.default_window_icon().ok_or("缺少托盘图标")?.clone();
@@ -140,7 +143,7 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => restore(app),
-                    action @ ("agents" | "ball" | "quit") => {
+                    action @ ("agents" | "ball" | "update" | "quit") => {
                         let hidden = action == "quit"
                             && app
                                 .get_webview_window("main")

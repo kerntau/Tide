@@ -127,9 +127,11 @@ export type RequestRow = {
     write: number;
     long_write: number;
     cny: boolean;
-    fast: boolean;
+    service: "standard" | "fast" | "ultrafast" | "batch" | "flex";
+    threshold: number | null;
     tier: "standard" | "long" | "peak" | "off_peak";
   };
+  price_issue?: "unknown_model" | "turn_length" | "service";
   day: string;
   turn_summary?: boolean;
   time_ms: number;
@@ -159,6 +161,7 @@ export type DailyUsage = {
 };
 
 export type Snapshot = {
+  model_hints?: Record<string, string>;
   history_count: number;
   daily: DailyUsage[];
   requests: RequestRow[];

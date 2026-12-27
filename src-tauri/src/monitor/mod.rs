@@ -72,7 +72,7 @@ impl Usage {
 
     pub fn cache_hit_rate(&self) -> Option<f64> {
         let denominator = self.input + self.cache_read + self.cache_write;
-        (denominator > 0).then(|| self.cache_read as f64 / denominator as f64)
+        (denominator > 0).then_some(self.cache_read as f64 / denominator as f64)
     }
 
     fn add(&mut self, other: &Usage) {
@@ -229,6 +229,9 @@ pub struct Snapshot {
     /// 最近 500 条本地请求，按时间倒序。
     #[serde(default)]
     pub requests: Vec<Request>,
+    /// 历史汇总中只有别名的型号线索，不进入用量和费用计算。
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub model_hints: HashMap<String, String>,
     #[serde(default)]
     pub history_count: usize,
     #[serde(default)]
@@ -309,14 +312,11 @@ struct RecentEvent {
     usage: Usage,
 }
 
-enum BackfillMsg {
-    FileDone {
-        events: Vec<parsers::Event>,
-        kind: AgentKind,
-        path: PathBuf,
-        state: files::FileState,
-    },
-    Finished,
+struct BackfillMsg {
+    events: Vec<parsers::Event>,
+    kind: AgentKind,
+    path: PathBuf,
+    state: files::FileState,
 }
 
 struct Backfill {
@@ -609,7 +609,7 @@ impl Monitor {
             self.backfill_finished = true;
             return;
         }
-        old.sort_by(|a, b| b.2.cmp(&a.2));
+        old.sort_by_key(|row| std::cmp::Reverse(row.2));
         self.backfill_total = old.len();
         for (_, path, _) in &old {
             self.pending_backfill.insert(path.clone());
@@ -619,14 +619,18 @@ impl Monitor {
             for (kind, path, _) in old {
                 let mut state = files::FileState::default();
                 let events = files::read_events(kind, &path, &mut state, now);
-                let _ = tx.send(BackfillMsg::FileDone {
-                    path,
-                    kind,
-                    state,
-                    events,
-                });
+                if tx
+                    .send(BackfillMsg {
+                        path,
+                        kind,
+                        state,
+                        events,
+                    })
+                    .is_err()
+                {
+                    break;
+                }
             }
-            let _ = tx.send(BackfillMsg::Finished);
         });
         self.backfill = Some(Backfill { rx });
     }
@@ -739,45 +743,36 @@ impl Monitor {
     }
 
     fn drain_backfill(&mut self, now: i64) {
-        let mut messages = Vec::new();
-        let mut finished = false;
-        if let Some(backfill) = &self.backfill {
-            loop {
-                match backfill.rx.try_recv() {
-                    Ok(message) => messages.push(message),
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => {
-                        finished = true;
-                        break;
-                    }
-                }
-            }
-        }
-        for message in messages {
-            match message {
-                BackfillMsg::FileDone {
+        let Some(backfill) = self.backfill.take() else {
+            return;
+        };
+        // 发送端只属于回填线程。队列排空且线程释放发送端后，才合并桌面端汇总。
+        loop {
+            match backfill.rx.try_recv() {
+                Ok(BackfillMsg {
                     path,
                     kind,
                     state,
                     events,
-                } => {
+                }) => {
                     self.pending_backfill.remove(&path);
                     self.backfill_done += 1;
                     self.files.insert(path.clone(), state);
                     self.apply_file(kind, &path, events, now);
-                    // 补录线程运行时也可能有新内容追加，补读已发现但当时被跳过的文件。
+                    // 补录期间有可能继续追加，立即补读已跳过的增量。
                     if self.read_file(kind, &path, now) {
                         self.hot_files.push((kind, path));
                     }
                 }
-                BackfillMsg::Finished => {
-                    finished = true;
+                Err(TryRecvError::Empty) => {
+                    self.backfill = Some(backfill);
+                    return;
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.backfill_finished = true;
+                    return;
                 }
             }
-        }
-        if finished {
-            self.backfill_finished = true;
-            self.backfill = None;
         }
     }
 
@@ -1339,7 +1334,7 @@ impl Monitor {
             .filter(|(_, state)| state.parse.errors > 0)
             .map(|(path, state)| (files::file_stem(path), state.parse.errors))
             .collect();
-        bad.sort_by(|a, b| b.1.cmp(&a.1));
+        bad.sort_by_key(|row| std::cmp::Reverse(row.1));
         for (name, count) in bad.into_iter().take(6) {
             warnings.push(format!("{name}: {count} 行无法解析"));
         }
@@ -1357,6 +1352,11 @@ impl Monitor {
             inactive_sessions,
             performance,
             requests: self.requests.latest(),
+            model_hints: if self.backfill_finished {
+                self.requests.model_hints()
+            } else {
+                HashMap::new()
+            },
             history_count: self.requests.len(),
             daily: self.requests.daily(),
             trend,
@@ -1774,6 +1774,13 @@ mod tests {
             ),
             (25, 35)
         );
+        let rates = all.model_breakdown.iter().flat_map(|row| &row.rates);
+        assert_eq!(
+            rates.clone().map(|r| r.tokens).sum::<u64>(),
+            all.total_tokens
+        );
+        assert_eq!(rates.clone().map(|r| r.count).sum::<u64>(), 5);
+        assert!((rates.map(|r| r.cost).sum::<f64>() - all.total_cost).abs() < 1e-12);
         assert_eq!(by_source.total_tokens, 550);
         assert_eq!(by_source.unpriced_tokens, 110);
         assert_eq!(by_source.unpriced_tokens, all.unpriced_tokens);
@@ -1969,6 +1976,7 @@ mod tests {
         let ball = monitor.ball_summary().unwrap();
         assert_eq!(monitor.last_scan, scan);
         assert_eq!(ball.agent, Some("claude-desktop"));
+        assert_eq!(ball.model.as_deref(), Some("m"));
         assert_eq!(ball.today_tokens, 225);
         assert_eq!(ball.recent_tokens, 225);
         assert_eq!(ball.throughput, 25.0);
@@ -2190,6 +2198,30 @@ mod tests {
         assert!(snapshot.active_sessions.is_empty());
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ambiguous_aliases_never_replace_a_desktop_summary() {
+        let now = 1_800_000_000;
+        let mut monitor = test_monitor(Roots::default());
+        let mut state = parsers::ParseState::default();
+        let turn = serde_json::json!({"origin":"turn","surface":"cowork","sessionId":"old",
+            "models":{"local-alias[1m]":{"inputTokens":350000}}});
+        let row =
+            parsers::parse_value(AgentKind::ClaudeDesktop, &turn, &mut state, "old", now).unwrap();
+        monitor.record_event(row, now);
+        let mut response = |id, model| {
+            let reply = serde_json::json!({"type":"assistant","entrypoint":"claude-desktop","requestedModel":"local-alias[1m]",
+                "message":{"id":id,"model":model,"usage":{"input_tokens":500}}});
+            parsers::parse_value(AgentKind::ClaudeCode, &reply, &mut state, "active", now).unwrap()
+        };
+        monitor.record_event(response("1", "gpt-6.2-sol"), now);
+        monitor.record_event(response("2", "gpt-6.2-sol"), now);
+        assert_eq!(monitor.requests.model_hints()["local-alias"], "gpt-6.2-sol");
+        let original = monitor.history(0, 1).remove(0);
+        assert!(original.actual.is_none() && original.usage.cost.is_none());
+        monitor.record_event(response("3", "gpt-6.3-astra"), now);
+        assert!(monitor.requests.model_hints().is_empty());
     }
 
     #[test]

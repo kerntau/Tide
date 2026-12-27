@@ -5,7 +5,7 @@
   import {
     REQUEST_LOG_COLUMNS, resolveRequestLogColumns, requestLogPinnedStart, setRequestLogColumn,
     TOGGLEABLE_REQUEST_LOG_COLUMNS, formatChineseNumber, hitRate, hitRatio, requestTotals, failed, modelName,
-    statusText, requestModel, modelGroup, modelRoute, type RequestLogColumnId,
+    statusText, requestModel, modelGroup, modelRoute, feeLines, priceBand, priceRule, priceIssue, type RequestLogColumnId,
   } from "./requestLog";
 
   let { snapshot: live, currency, readHistory, visible, splitProviders }: {
@@ -28,7 +28,6 @@
   let agent = $state("");
   let errorsOnly = $state(false);
   let model = $state("");
-  const tiers = { standard: "标准", long: "长上下文", peak: "高峰时段", off_peak: "空闲时段" };
   // 分组关闭后保留型号筛选，避免使用已经消失的供应商选项。
   $effect.pre(() => {
     if (!splitProviders && model.includes(" · ")) model = model.split(" · ")[0];
@@ -117,6 +116,11 @@
   let scroll: HTMLDivElement;
   let dialog: HTMLDialogElement;
   let selected = $state.raw<RequestRow | null>(null);
+  let showFees = $state(false);
+  function aliasHint(row: RequestRow) {
+    if (!row.turn_summary || row.price_issue !== "unknown_model") return "";
+    return snapshot.model_hints?.[requestModel(row)] ?? "";
+  }
   let overrides = $state<Record<string, boolean>>(loadColumns());
   let tableWidth = $state(840);
   let columns = $derived(resolveRequestLogColumns(overrides, tableWidth));
@@ -134,7 +138,7 @@
       if ((agent && row.agent !== agent) || (errorsOnly && !failed(row))) return false;
       if (!search || exactSession) return true;
       return [modelGroup(row, splitProviders), row.requested, row.sent, row.actual, row.provider, row.project, row.session, row.effort, row.protocol,
-        statusText(row), agentName(row.agent), fmtTime(row.time_ms / 1000), ...[row.requested, row.sent, row.actual].map(modelName)]
+        statusText(row), aliasHint(row), row.usage.messages && priceBand(row.rate), agentName(row.agent), fmtTime(row.time_ms / 1000), ...[row.requested, row.sent, row.actual].map(modelName)]
         .join(" ").toLowerCase().includes(search);
     });
     if (sort === "time" && descending && range === "recent") return result;
@@ -150,10 +154,10 @@
   let current = $derived(Math.min(page, last));
   let shown = $derived(matches.slice(current * pageSize, (current + 1) * pageSize));
 
-  function fmtPreciseCost(cost: number | null) {
+  function fmtPreciseCost(cost: number | null, symbol = "$") {
     if (cost == null) return "—";
-    if (cost > 0 && cost < 0.00000001) return "<$0.00000001";
-    return "$" + cost.toFixed(8).replace(/0+$/, "").replace(/[.]$/, "");
+    if (cost > 0 && cost < 0.00000001) return "<" + symbol + "0.00000001";
+    return symbol + cost.toFixed(8).replace(/0+$/, "").replace(/[.]$/, "");
   }
 
   function sortValue(row: RequestRow) {
@@ -223,9 +227,11 @@
     descending = true;
   }
 
-  function showRequest(row: RequestRow) {
+  function showRequest(row: RequestRow, fees = false) {
+    showFees = fees;
     selected = row;
     dialog.showModal();
+    dialog.scrollTop = 0;
   }
 
   function loadColumns() {
@@ -276,6 +282,13 @@
       <div class="menu" id="model-spend" popover="auto">
         <b>已计价 {totals.priced} / {totals.billable} 条用量记录</b>
         <small>按模型官方单价估算，不含订阅和渠道优惠。</small>
+        {#if totals.byTier.length}
+          <div class="section-title">计费档位</div>
+          {#each totals.byTier as [band, item]}
+            <div><span>{band} <small>· {fmtInt(item.count)} 条</small></span><b>{fmtCost(item.cost, currency)}</b></div>
+          {/each}
+          <div class="section-title">模型费用</div>
+        {/if}
         {#each totals.top as [name, cost]}
           <div><span title={name}>{modelName(name)}</span><b>{fmtCost(cost, currency)}</b></div>
         {:else}当前范围内没有可用价格{/each}
@@ -360,7 +373,11 @@
                   <div class="agent" title={agentName(row.agent)}><Mark id={row.agent} name={agentName(row.agent)} /><span>{agentName(row.agent)}</span></div>
                 {:else if id === "model"}
                   {@const name = requestModel(row)}
-                  <div class="model" class:muted={!name} title={name || "会话未提供模型"}>{modelName(name)}</div>
+                  <button class="model" class:muted={!name} onclick={() => showRequest(row, true)}
+                    title={(name || "会话未提供模型") + (row.usage.messages ? " · " + priceBand(row.rate) : "") + " · 查看明细"}>{modelName(name)}</button>
+                  {#if !compact && aliasHint(row)}
+                    <small title={"同名请求曾返回 " + aliasHint(row) + "，仅供参考"}>参考 · {modelName(aliasHint(row))}</small>
+                  {/if}
                   {#if splitProviders && !columns.includes("provider")}
                     <small class="inline-provider" title={row.provider ?? "未知供应商"}>{row.provider ?? "未知供应商"}</small>
                   {/if}
@@ -382,7 +399,14 @@
                 {:else if id === 'input' || id === 'output' || id === 'cache_read' || id === 'cache_write'}
                   <span class={{ muted: !row.usage[id] }} title={fmtInt(row.usage[id])}>{row.usage.messages ? formatChineseNumber(row.usage[id]) : '—'}</span>
                 {:else if id === 'hitRate'}{hitRate(row.usage)}
-                {:else if id === 'cost'}<span class={{ cost: row.usage.cost != null }} title={row.usage.cost == null ? '暂无可用价格' : '估算费用 · $' + row.usage.cost.toFixed(6)}>{fmtCost(row.usage.cost, currency)}</span>
+                {:else if id === "cost"}
+                  {#if row.usage.messages}
+                    <button class="fee" class:cost={row.usage.cost != null} onclick={() => showRequest(row, true)}
+                      title={row.usage.cost == null ? priceIssue(row.price_issue) : priceBand(row.rate) + " · " + fmtPreciseCost(row.usage.cost) + " · 查看计费明细"}>
+                      {row.usage.cost == null ? "未计价" : fmtCost(row.usage.cost, currency)}
+                      {#if !compact && row.rate}<small>{priceBand(row.rate)}</small>{/if}
+                    </button>
+                  {:else}—{/if}
                 {:else if id === 'duration_ms' || id === 'first_ms'}
                   <span class={{ slow: id === 'duration_ms' && (row.duration_ms ?? 0) >= 10000,
                     fast: id === 'duration_ms' && row.duration_ms != null && row.duration_ms < 10000 }}
@@ -439,7 +463,7 @@
       <dt>供应商</dt><dd>{selected.provider ?? '—'}</dd>
       {#if selected.protocol}<dt>请求协议</dt><dd>{selected.protocol}</dd>{/if}
       {#each modelRoute(selected) as stage}
-        <dt>{stage.label}</dt><dd>{stage.model}</dd>
+        <dt>{selected.turn_summary && !selected.actual ? "记录模型" : stage.label}</dt><dd>{stage.model}</dd>
       {:else}
         <dt>模型</dt><dd>—</dd>
       {/each}
@@ -453,32 +477,32 @@
         <dt>缓存写入 / 读取</dt><dd>{fmtInt(selected.usage.cache_write)} / {fmtInt(selected.usage.cache_read)}</dd>
         <dt>缓存命中率</dt><dd>{hitRate(selected.usage)}</dd>
         <dt>预估费用</dt><dd class="cost">{selected.usage.cost == null ? "未计价" : fmtCost(selected.usage.cost, currency)}</dd>
+        {#if selected.rate}<dt>计费档位</dt><dd>{priceBand(selected.rate)}</dd>{/if}
       </dl>
       {#if selected.rate}
         {@const rate = selected.rate}
         {@const symbol = rate.cny ? "¥" : "$"}
-        {@const long = selected.long_write ?? 0}
-        {@const openai = requestModel(selected).startsWith("gpt-")}
-        <details class="pricing">
-          <summary>官方单价 · {tiers[rate.tier]}{rate.fast ? " · 快速模式" : ""}</summary>
-          <dl>
-            {#if requestModel(selected) !== (selected.actual ?? selected.sent ?? selected.requested)}
-              <dt>计费模型</dt><dd>{requestModel(selected)}</dd>
-            {/if}
-            <dt>每百万 Token</dt><dd>{rate.cny ? "人民币" : "美元"}</dd>
-            <dt>输入 / 输出</dt><dd>{symbol}{rate.input} / {symbol}{rate.output}</dd>
-            <dt>缓存读取</dt><dd>{symbol}{rate.read}</dd>
-            {#if selected.usage.cache_write > long}
-              <dt>缓存写入{rate.write === rate.long_write ? "" : openai ? " 30 分钟" : " 5 分钟"}</dt><dd>{symbol}{rate.write} · {fmtInt(selected.usage.cache_write - long)} Token</dd>
-            {/if}
-            {#if long}
-              <dt>缓存写入 {openai ? 12 : 1} 小时</dt><dd>{symbol}{rate.long_write} · {fmtInt(long)} Token</dd>
-            {/if}
-            <dt>{rate.cny ? "折合美元" : "美元小计"}</dt><dd>{rate.cny ? "约 " : ""}{fmtPreciseCost(selected.usage.cost)}</dd>
-          </dl>
+        {@const rule = priceRule(rate, selected.usage.input + selected.usage.cache_read + selected.usage.cache_write, !!selected.turn_summary)}
+        <details class="pricing" bind:open={showFees}>
+          <summary>计费明细 · {modelName(requestModel(selected))}</summary>
+          {#if rule}<p class="rate-rule">{rule}</p>{/if}
+          <div class="formula">
+            <span>计费项</span><span>Token</span><span>单价 / 百万</span><span>小计</span>
+            {#each feeLines(selected) as line}
+              <span>{line.name}</span><span>{fmtInt(line.count)}</span><span>{symbol}{Number(line.price.toPrecision(9))}</span>
+              <span>{fmtPreciseCost(line.count * line.price / 1_000_000, symbol)}</span>
+            {/each}
+          </div>
+          <div class="sum"><span>{rate.cny ? "折合美元" : "美元合计"}</span><b>{fmtPreciseCost(selected.usage.cost)}</b></div>
         </details>
       {:else if selected.usage.cost == null}
-        <p class="unpriced">未匹配到官方单价。此记录只计入用量。</p>
+        <p class="unpriced">
+          {#if aliasHint(selected)}
+            这轮仅记录了别名。本机其他同名请求返回过 <b>{modelName(aliasHint(selected))}</b>，无法确认本轮型号，未计入费用。
+          {:else}
+            {priceIssue(selected.price_issue)}
+          {/if}
+        </p>
       {/if}
     {/if}
     <div class="latency">
@@ -538,7 +562,18 @@
   .inline-provider { display: block; max-width: 145px; overflow: hidden; text-overflow: ellipsis }
   .pricing { border-top: 1px solid var(--line); font-variant-numeric: tabular-nums }
   .pricing summary { cursor: var(--cursor-action); color: var(--accent); padding: 10px 0; font-weight: 500 }
-  .pricing dl { background: var(--soft); border: 0; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px }
+  button.model { text-align: left; white-space: nowrap; font: inherit }
+  .fee small { max-width: 88px; margin-inline-start: auto; font-size: 11px; line-height: 1.1 }
+  .fee { color: var(--muted); text-align: right; font: inherit; font-variant-numeric: tabular-nums }
+  .fee.cost { color: var(--ink) }
+  button.model:hover, .fee:hover, .fee:hover small { color: var(--accent) }
+  .section-title { border-top: 1px solid var(--line); padding-top: 9px; color: var(--secondary); font-size: 12px }
+  .pricing summary { overflow-wrap: anywhere }
+  .rate-rule, .unpriced { color: var(--secondary); font-size: 12px; line-height: 1.6; margin: 0 0 9px }
+  .formula { display: grid; grid-template-columns: auto repeat(3, minmax(max-content, 1fr)); column-gap: 6px; row-gap: 6px; text-align: right; font-size: 12px; padding: 9px; background: var(--soft); border-radius: 8px; overflow-x: auto }
+  .formula span:nth-child(4n+1) { text-align: left; white-space: nowrap }
+  .formula span:nth-child(-n+4) { color: var(--secondary); font-size: 11px }
+  .sum { display: flex; justify-content: space-between; align-items: center; padding: 9px; font-size: 12px }
   #model-spend div, header { display: flex; justify-content: space-between; gap: 12px }
   #model-spend span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
   .scroll { flex: 1; min-height: 130px; background: var(--paper); overflow: auto; border: 1px solid var(--line); border-radius: var(--tide-radius); scrollbar-color: var(--muted) transparent; scrollbar-width: thin }
@@ -599,12 +634,12 @@
   @media (min-width: 780px) {
     dialog.with-usage[open] {
       display: grid; width: min(740px, 92vw); gap: 0 24px;
-      grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+      grid-template-columns: minmax(0, .93fr) minmax(0, 1.07fr);
     }
     .with-usage > header, .with-usage .identity { grid-column: 1 / -1 }
     .with-usage .pricing, .with-usage .unpriced { grid-area: 4 / 2 }
     .with-usage .latency { grid-area: 4 / 1 }
-    .with-usage > dl { grid-template-columns: 96px minmax(0, 1fr); align-content: start }
+    .with-usage > dl { grid-template-columns: 96px minmax(0, 1fr); column-gap: 9px; align-content: start }
     .with-usage .unpriced { padding: 12px 0; border-top: 1px solid var(--line) }
   }
   @media (max-height: 700px) {

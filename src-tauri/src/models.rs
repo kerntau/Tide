@@ -147,8 +147,20 @@ pub struct ChartSegment {
     pub pricing_available: bool,
 }
 
+/// 按已命中的原币费率归组，保留各档用量和逐笔估算合计。
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub(crate) struct ModelRateSummary {
+    pub(crate) rate: Option<crate::monitor::pricing::Rate>,
+    pub(crate) issue: Option<crate::monitor::pricing::PriceIssue>,
+    pub(crate) count: u64,
+    pub(crate) tokens: u64,
+    pub(crate) cost: f64,
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ModelSummary {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) rates: Vec<ModelRateSummary>,
     pub display_name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,

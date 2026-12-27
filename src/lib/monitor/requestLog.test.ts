@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { modelGroup, modelRoute, requestTotals } from "./requestLog";
+import { modelGroup, modelRoute, requestTotals, feeLines, priceBand, priceRule } from "./requestLog";
 import type { RequestRow } from "./types";
 
 function response(provider: string | null, cost: number | null): RequestRow {
@@ -31,6 +31,20 @@ describe("请求明细的模型分组", () => {
     expect(requestTotals([error, response("one", null)])).toMatchObject({
       total: 100, billable: 1, priced: 0, cost: null, top: [],
     });
+  });
+
+  it("分档汇总沿用逐笔价格，明细不重复计入缓存或推理", () => {
+    const row = response("one", 0.9);
+    row.rate = { input: 16, output: 60, read: 0.8, write: 20, long_write: 40, threshold: 272000, tier: "long", service: "standard", cny: false };
+    row.long_write = 3;
+    const lines = feeLines(row);
+    expect(lines.map((line) => line.count)).toEqual([25, 50, 2, 3, 20]);
+    const short: RequestRow = { ...row, rate: { ...row.rate, tier: "standard", service: "fast" } };
+    expect(priceBand(short.rate)).toBe("短上下文 · 快速");
+    expect(priceRule(row.rate, 300000, false)).toContain("300,000 > 272,000");
+    expect(requestTotals([row, row, short, response("two", null)]).byTier).toEqual([
+      ["长上下文", { count: 2, cost: 1.8 }], ["短上下文 · 快速", { count: 1, cost: 0.9 }],
+    ]);
   });
 
   it("详情合并重复的路由名称，保留实际返回的不同型号", () => {

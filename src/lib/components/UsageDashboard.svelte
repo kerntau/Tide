@@ -167,6 +167,7 @@
                   <Breakdown
                     bind:highlightedKey
                     models={byProject ? [] : data.model_breakdown}
+                    modelHints={snapshot.model_hints}
                     totalTokens={data.total_tokens}
                     {openSession}
                     projectStats={byProject ? data.project_stats : null}

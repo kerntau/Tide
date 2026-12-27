@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 const CNY_PER_USD: f64 = include!("cnyRate.json");
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Tier {
     Standard,
@@ -16,8 +16,43 @@ pub(crate) enum Tier {
     OffPeak,
 }
 
+/// 只采信会话实际写入的服务档位，不用推理强度代替计费模式。
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Service {
+    #[default]
+    Standard,
+    Fast,
+    Ultrafast,
+    Batch,
+    Flex,
+    Unknown,
+}
+
+impl Service {
+    pub(super) fn from_log(value: &str) -> Self {
+        match value {
+            "fast" | "priority" => Self::Fast,
+            "ultrafast" => Self::Ultrafast,
+            "batch" => Self::Batch,
+            "flex" => Self::Flex,
+            "" | "auto" | "default" | "standard" => Self::Standard,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// 只有整轮合计时，超过阈值不能证明其中存在任何一笔长上下文请求。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PriceIssue {
+    UnknownModel,
+    TurnLength,
+    Service,
+}
+
 /// 保留命中的原币单价，供请求详情解释费用。写入量已从普通输入中分离。
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub(crate) struct Rate {
     input: f64,
     output: f64,
@@ -25,8 +60,9 @@ pub(crate) struct Rate {
     write: f64,
     long_write: f64,
     cny: bool,
-    fast: bool,
+    service: Service,
     tier: Tier,
+    threshold: Option<u64>,
 }
 
 impl Rate {
@@ -39,7 +75,8 @@ impl Rate {
             write: input,
             long_write: input,
             cny: false,
-            fast: false,
+            service: Service::Standard,
+            threshold: None,
             tier: Tier::Standard,
         }
     }
@@ -138,12 +175,22 @@ fn peak(ts: i64) -> Option<bool> {
 }
 
 /// 只在单条响应上判断阶梯，不能把多条历史请求相加后再套长上下文费率。
-pub(super) fn quote(model: &str, usage: &Usage, ts: i64, fast: bool) -> Option<Rate> {
+pub(super) fn quote(
+    model: &str,
+    usage: &Usage,
+    ts: i64,
+    service: Service,
+    turn_summary: bool,
+) -> Result<Rate, PriceIssue> {
     let input = usage
         .input
         .saturating_add(usage.cache_read)
         .saturating_add(usage.cache_write);
-    let id = model.strip_suffix("-fast").unwrap_or(model);
+    let (id, service) = match model.strip_suffix("-fast") {
+        Some(id) if matches!(service, Service::Standard | Service::Fast) => (id, Service::Fast),
+        Some(_) => return Err(PriceIssue::Service),
+        None => (model, service),
+    };
     let mut rate = match id {
         // https://developers.openai.com/api/docs/pricing
         "gpt-6.3-astra" | "gpt-6.2-astra" => Rate::base(8.0, 40.0, 0.4).writes(10.0, 20.0),
@@ -223,42 +270,62 @@ pub(super) fn quote(model: &str, usage: &Usage, ts: i64, fast: bool) -> Option<R
         "glm-4.7" | "glm-4.6" | "glm-4.5" => Rate::base(0.6, 2.2, 0.11),
         // https://www.alibabacloud.com/help/en/model-studio/qwen3-8-max （国际区，默认隐式缓存）
         "qwen3.8-max" => Rate::base(2.0, 6.0, 0.25).writes(2.5, 2.5),
-        _ => return None,
+        _ => return Err(PriceIssue::UnknownModel),
     };
 
     if id.starts_with("deepseek-") {
-        if peak(ts)? {
-            rate = rate.scale(2.0, 2.0);
-            rate.tier = Tier::Peak;
-        } else {
-            rate.tier = Tier::OffPeak;
+        match peak(ts) {
+            Some(true) => {
+                rate = rate.scale(2.0, 2.0);
+                rate.tier = Tier::Peak;
+            }
+            Some(false) => rate.tier = Tier::OffPeak,
+            None => return Err(PriceIssue::UnknownModel),
         }
-    } else if input > 272_000
-        && (id.starts_with("gpt-6")
-            || id.starts_with("gpt-5.6-")
-            || matches!(id, "gpt-5.5" | "gpt-5.4"))
-    {
-        rate = rate.scale(2.0, 1.5);
-        rate.tier = Tier::Long;
-    } else if id == "claude-haiku-5-5" && input > 100_000 {
-        rate = rate.scale(5.0, 5.0);
-        rate.tier = Tier::Long;
-    } else if matches!(id, "gemini-2.5-pro" | "gemini-3.1-pro-preview") && input > 200_000 {
-        rate = rate.scale(2.0, 1.5);
-        rate.tier = Tier::Long;
     }
 
-    if fast || id != model {
-        let multiplier = match id {
+    // 阈值与倍率成对维护，命中的阈值随费率发给前端，避免两端各自维护价目表。
+    let steps = match id {
+        "claude-haiku-5-5" => Some((100_000, 5.0, 5.0)),
+        "gemini-2.5-pro" | "gemini-3.1-pro-preview" => Some((200_000, 2.0, 1.5)),
+        "gpt-5.4" | "gpt-5.5" => Some((272_000, 2.0, 1.5)),
+        _ if id.starts_with("gpt-6") || id.starts_with("gpt-5.6-") => Some((272_000, 2.0, 1.5)),
+        _ => None,
+    };
+    if let Some((threshold, input_scale, output_scale)) = steps {
+        rate.threshold = Some(threshold);
+        if input > threshold {
+            if turn_summary {
+                return Err(PriceIssue::TurnLength);
+            }
+            rate = rate.scale(input_scale, output_scale);
+            rate.tier = Tier::Long;
+        }
+    }
+
+    let multiplier = match (service, id) {
+        (Service::Standard, _) => 1.0,
+        (
+            Service::Fast,
             "gpt-6.3-astra" | "gpt-6.2-astra" | "gpt-6.2-sol" | "gpt-6.1-terra" | "gpt-6-luna"
             | "claude-opus-5" | "claude-opus-5-5" | "claude-opus-5-6" | "claude-fable-5-2"
-            | "claude-mythos-5-2" => 2.0,
-            _ => return None,
-        };
-        rate = rate.scale(multiplier, multiplier);
-        rate.fast = true;
-    }
-    Some(rate)
+            | "claude-mythos-5-2",
+        ) => 2.0,
+        // 2027 年 3 月 1 日太平洋标准时间零点结束推广价。
+        (Service::Ultrafast, "gpt-6.2-astra" | "gpt-6.2-sol") => {
+            if ts < 1_803_888_000 {
+                3.0
+            } else {
+                6.0
+            }
+        }
+        (Service::Batch, "gpt-6.3-astra" | "gpt-6.2-astra" | "gpt-6.2-sol") => 0.5,
+        (Service::Batch | Service::Flex, "gpt-6.1-terra" | "gpt-6-luna") => 0.5,
+        (Service::Batch, _) if id.starts_with("claude-") => 0.5,
+        _ => return Err(PriceIssue::Service),
+    };
+    rate.service = service;
+    Ok(rate.scale(multiplier, multiplier))
 }
 
 #[cfg(test)]
@@ -275,7 +342,11 @@ mod tests {
             cache_write: 1_000,
             ..Default::default()
         };
-        let cost = |u: &Usage| quote("gpt-6.3-astra", u, 0, false).unwrap().cost(u, 500);
+        let cost = |u: &Usage| {
+            quote("gpt-6.3-astra", u, 0, Service::Standard, false)
+                .unwrap()
+                .cost(u, 500)
+        };
         assert!((cost(&usage) - 0.2394).abs() < 1e-12);
         usage.input += 1;
         assert!((cost(&usage) - 0.458816).abs() < 1e-12);
@@ -290,7 +361,11 @@ mod tests {
             cache_write: 2_000_000,
             ..Default::default()
         };
-        let cost = |name: &str| quote(&model_id(name), &u, 0, false).map(|r| r.cost(&u, 1_000_000));
+        let cost = |name: &str| {
+            quote(&model_id(name), &u, 0, Service::Standard, false)
+                .ok()
+                .map(|r| r.cost(&u, 1_000_000))
+        };
         assert_eq!(cost("claude-opus-4-1-20250805"), Some(140.25));
         assert_eq!(cost("Claude-Opus-5-5-medium"), Some(37.2));
         assert_eq!(cost("claude-fable-5-2"), Some(74.2));
@@ -308,14 +383,58 @@ mod tests {
     }
 
     #[test]
+    fn tier_boundaries_apply_per_response_not_per_turn() {
+        for (model, threshold, input, output) in [
+            ("claude-haiku-5-5", 100_000, 0.50, 2.50),
+            ("gemini-2.5-pro", 200_000, 2.50, 15.00),
+            ("gpt-6.3-astra", 272_000, 16.00, 60.00),
+        ] {
+            let mut usage = Usage {
+                cache_read: threshold - 2,
+                cache_write: 2,
+                output: 500,
+                ..Default::default()
+            };
+            let base = quote(model, &usage, 0, Service::Standard, false).unwrap();
+            assert_eq!(base.threshold, Some(threshold));
+            assert!(matches!(base.tier, Tier::Standard));
+            usage.input = 1;
+            let long = quote(model, &usage, 0, Service::Standard, false).unwrap();
+            assert_eq!((long.input, long.output), (input, output));
+            assert_eq!(
+                quote(model, &usage, 0, Service::Standard, true).unwrap_err(),
+                PriceIssue::TurnLength
+            );
+        }
+        let price = |ts| {
+            quote(
+                "gpt-6.2-sol",
+                &Usage::default(),
+                ts,
+                Service::Ultrafast,
+                false,
+            )
+            .unwrap()
+            .input
+        };
+        assert_eq!((price(1_803_887_999), price(1_803_888_000)), (6.0, 12.0));
+    }
+
+    #[test]
     fn time_based_rates_follow_the_response_timestamp() {
         let rate = |day: &str| {
             let ts = chrono::DateTime::parse_from_rfc3339(day)
                 .unwrap()
                 .timestamp();
-            quote("deepseek-v4.1-flash-1017", &Usage::default(), ts, false)
-                .unwrap()
-                .input
+            quote(
+                "deepseek-v4.1-flash-1017",
+                &Usage::default(),
+                ts,
+                Service::Standard,
+                false,
+            )
+            .unwrap()
+            .input
         };
         assert_eq!(rate("2026-12-25T01:00:00Z"), 0.30);
         assert_eq!(rate("2026-12-25T04:00:00Z"), 0.15);
@@ -323,6 +442,11 @@ mod tests {
         assert_eq!(rate("2026-12-26T06:00:00Z"), 0.15);
         assert_eq!(rate("2027-01-01T06:00:00Z"), 0.15);
         let id = model_id("gemini-4-neon-tiered-xhigh");
-        assert_eq!(quote(&id, &Usage::default(), 0, false).unwrap().read, 0.15);
+        assert_eq!(
+            quote(&id, &Usage::default(), 0, Service::Standard, false)
+                .unwrap()
+                .read,
+            0.15
+        );
     }
 }

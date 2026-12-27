@@ -3,7 +3,7 @@
   import Icon from "./Icon.svelte";
   import LiveTrends from "./LiveTrends.svelte";
   import type { LiveAgent } from "./agentOverview";
-  import { hitRatio, hitRate, modelName, formatChineseNumber } from "./requestLog";
+  import { hitRatio, hitRate, modelName, requestModel, priceBand, formatChineseNumber } from "./requestLog";
   import {
     activityLabels, fmtAgo, fmtCost, fmtDuration, fmtInt, fmtLatency, fmtMemory, fmtPercent,
     totalTokens, type Currency, type Snapshot,
@@ -33,7 +33,7 @@
   let sessions = $derived(idle ? recent : current);
   let context = $derived(last?.context);
   let ratio = $derived(context ? context.used / context.limit : 0);
-  let model = $derived(request?.actual ?? request?.sent ?? request?.requested ?? last?.model ?? primary?.model);
+  let model = $derived((request && requestModel(request)) || last?.model || primary?.model);
   let cacheWindow = $state<"last" | "minute">("last");
   let cache = $derived(cacheWindow === "last" ? request?.usage : agent.minute);
   let hit = $derived(cache ? hitRatio(cache) : null);
@@ -57,7 +57,7 @@
       </div>
       <p class="subtitle">
         {#if last?.project || primary?.project}{last?.project || primary?.project} · {/if}
-        {#if model}{modelName(model)} · {/if}{agent.sessions} 个活跃会话
+        {#if model}{modelName(model)} · {/if}{#if request?.rate}{priceBand(request.rate)} · {/if}{agent.sessions} 个活跃会话
         {#if agent.last_activity} · {fmtAgo(agent.last_activity, snapshot.now)}更新{/if}
       </p>
     </div>

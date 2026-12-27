@@ -7,8 +7,8 @@
   import Icon from "../../monitor/Icon.svelte";
   import tideIcon from "../../assets/app-icon.png";
   import Mark from "../../monitor/Mark.svelte";
-  import { agentName, fmtTime } from "../../monitor/types.js";
-  import { formatChineseNumber } from "../../monitor/requestLog.js";
+  import { agentName, fmtTime, fmtCost, type RequestRow, type Currency } from "../../monitor/types.js";
+  import { formatChineseNumber, modelName, priceBand, priceRule, priceIssue } from "../../monitor/requestLog.js";
   import type { FloatBallExpandDirection } from "../../types/index.js";
   import {
     detectScreenToPhysicalScale,
@@ -36,6 +36,12 @@
     today_tokens: number;
     recent_tokens: number;
     agent: string | null;
+    model: string | null;
+    provider: string | null;
+    last_cost: number | null;
+    rate: RequestRow["rate"];
+    price_issue: RequestRow["price_issue"];
+    turn_summary: boolean;
     last_input: number | null;
     last_activity: number | null;
     sampled_at: number;
@@ -46,6 +52,7 @@
   };
 
   let summary = $state.raw<BallSummary | null>(null);
+  let currency = $state<Currency>(localStorage.getItem("desktop-currency") === "CNY" ? "CNY" : "USD");
   let sampleFailed = $state(false);
   let refreshing = false;
   const trailSeconds = 20;
@@ -78,6 +85,9 @@
   }
 
   function resetScope(event: StorageEvent) {
+    if (event.key === "desktop-currency" || event.key === null) {
+      currency = event.newValue === "CNY" ? "CNY" : "USD";
+    }
     if (event.key === "desktop-agent-selection" || event.key === null) {
       trail = [];
       void refreshSummary();
@@ -104,9 +114,16 @@
   const description = $derived(summary
     ? [
         source && summary.last_activity ? source + " · 最近活动 " + fmtTime(summary.last_activity) : "暂无活跃会话",
+        summary.model && [modelName(summary.model), summary.provider].filter(Boolean).join(" · "),
+        summary.last_input != null && [
+          summary.turn_summary ? "最近轮次" : "最近请求", priceBand(summary.rate),
+          summary.last_cost != null && "约 " + fmtCost(summary.last_cost, currency),
+        ].filter(Boolean).join(" · "),
+        summary.price_issue && priceIssue(summary.price_issue),
+        summary.rate?.threshold && priceRule(summary.rate, summary.last_input ?? 0, summary.turn_summary),
         "今日 " + summary.today_tokens.toLocaleString("zh-CN") + " Token · 近 5 秒新增 " + summary.recent_tokens.toLocaleString("zh-CN"),
         summary.sessions + " 个活跃会话 · 采样 " + fmtTime(summary.sampled_at),
-      ].join("\n")
+      ].filter(Boolean).join("\n")
     : sampleFailed ? "采样失败，正在重试" : "正在读取本地用量");
   const panelHint = $derived([
     description,
@@ -429,6 +446,7 @@
 <div class="shell" class:dragging class:failed={sampleFailed} data-direction={expandDirection} style:--size={`${BALL_SIZE_CSS_PX}px`}>
   <button
     class="ball-handle"
+    class:inPanel={expanded && !closing}
     class:active={!sampleFailed && (summary?.sessions ?? 0) > 0}
     type="button"
     title={`${description}。单击${expanded ? "收起" : "展开"}，拖动可移位`}
@@ -577,15 +595,15 @@
   :global(html[data-theme="light"]) { color-scheme: light; }
 
   .shell {
-    --text: light-dark(#1d2229, #f3f5f7);
-    --muted: light-dark(#545a62, #c6cbd1);
+    --text: light-dark(#1b2738, #f3f6fb);
+    --muted: light-dark(#536477, #bdc9d6);
     --edge: light-dark(#252c352a, #f4f6f832);
     --subtle: light-dark(#28323d20, #f1f4f725);
     --hover: light-dark(#fff, #303337);
-    --signal: light-dark(#466d91, #a5c5e1);
+    --signal: light-dark(#507398, #9fc2ea);
     --signal-soft: color-mix(in srgb, var(--signal) 13%, transparent);
     --error: light-dark(#ad322c, #ffb0a7);
-    --background: light-dark(#fafafa, #1c1e22);
+    --background: light-dark(#f8fafd, #1c222c);
     --ease: cubic-bezier(.2, .76, .22, 1);
     /* 让网页自己绘制抗锯齿边缘，避开系统命中区域的硬裁切。 */
     --rim: 2px;
@@ -597,7 +615,7 @@
     position: relative;
     overflow: hidden;
     border-radius: 999px;
-    --rows: 14px 20px 12px;
+    --rows: 14px 20px 11px;
     width: 100%;
     height: 100%;
     display: flex;
@@ -608,23 +626,25 @@
     user-select: none;
   }
   :global(html[data-glass]) .shell {
-    --background: light-dark(rgb(248 249 250 / 66%), rgb(34 36 40 / 72%));
-    --edge: light-dark(#ffffff78, #f6f7fa30);
-    --subtle: light-dark(#28323d15, #f1f4f71e);
-    --muted: light-dark(#494f56, #d5d8dd);
-    --hover: light-dark(#ffffffc4, #ffffff0f);
-    --signal: light-dark(#547694, #aac2d7);
+    --background: light-dark(rgb(238 243 249 / 78%), rgb(24 31 41 / 80%));
+    --edge: light-dark(#ffffffae, #dfedff36);
+    --subtle: light-dark(#344e701b, #d5e5fb26);
+    --hover: light-dark(#ffffff87, #e3f1ff10);
+    --signal: light-dark(#4d739a, #a3c5eb);
   }
   :global(html[data-glass="mist"]) .shell {
-    --background: light-dark(rgb(247 248 249 / 87%), rgb(31 33 37 / 89%));
+    --background: light-dark(rgb(240 244 249 / 94%), rgb(26 32 42 / 94%));
   }
   :global(html[data-glass]) .capsule {
-    background-image: linear-gradient(175deg, light-dark(#ffffff61, #ffffff0d), transparent 80%);
+    background-image:
+      radial-gradient(ellipse at 45% 0%, light-dark(#fff9, #dbeaff0b), transparent 78%),
+      linear-gradient(174deg, light-dark(#ffffff86, #e3eeff09), transparent 75%);
   }
   :global(html[data-glass]) .shell:not(.dragging) .capsule {
-    box-shadow: inset 0 0 0 .75px var(--edge), inset 0 2px 12px light-dark(#ffffff5e, #ffffff09);
+    box-shadow: inset 0 0 0 .75px var(--edge), inset 0 1px 1px light-dark(#fffd, #ffffff0b),
+      inset 0 -3px 10px light-dark(#44658b08, #101c2b1c);
   }
-  :global(html[data-glass]) .ring { stroke-width: 1.45; }
+  :global(html[data-glass]) .ring { stroke-width: 1.35; }
   :global(html[data-glass]) .metric + .metric::before {
     background: linear-gradient(transparent, var(--subtle) 35% 65%, transparent);
   }
@@ -712,10 +732,16 @@
     height: 100%;
     pointer-events: none;
     fill: none;
-    stroke: light-dark(#dadee2, #494e55);
-    stroke-width: 1.6;
+    stroke: light-dark(#cdd9e7, #424c5c);
+    stroke-width: 1.5;
+    transition: transform var(--fold);
   }
 
+  /* 展开后让圆环嵌在胶囊里。触控热区与数字始终保持原位。 */
+  .ball-handle.inPanel .ring, .ball-handle.inPanel::before {
+    transform: scale(.89);
+    transition-timing-function: var(--ease);
+  }
   .progress {
     stroke: var(--signal);
     stroke-linecap: round;
@@ -767,7 +793,7 @@
     inset: calc(var(--rim) + 1px);
     border-radius: inherit;
     background: var(--hover);
-    transition: background-color 120ms ease;
+    transition: transform var(--fold), background-color 120ms ease;
     z-index: -1;
   }
 
@@ -779,7 +805,7 @@
     white-space: nowrap;
   }
 
-  .ball-unit.delta { color: var(--signal); font-weight: 650; }
+  .ball-unit.delta { color: var(--signal); font-weight: 600; }
 
   .ball-label {
     display: flex;
@@ -803,7 +829,7 @@
     white-space: nowrap;
   }
 
-  .ball-handle strong { line-height: 20px; font-size: 16px; }
+  .ball-handle strong { line-height: 20px; font-size: 15px; font-weight: 650; }
   .ball-handle strong.compact { font-size: 14px; }
 
   .panel {
@@ -843,7 +869,7 @@
     color: var(--muted);
   }
 
-  .label :global(svg) { color: var(--muted); }
+  .label :global(svg) { color: var(--signal); opacity: .94; }
 
   .metric + .metric::before {
     content: "";
@@ -856,8 +882,8 @@
   }
 
   .metric strong {
-    font-size: 15.5px;
-    font-weight: 600;
+    font-size: 15px;
+    font-weight: 620;
     line-height: 20px;
     font-variant-numeric: tabular-nums;
     display: flex;
@@ -873,18 +899,18 @@
     color: var(--muted);
   }
 
-  .spark, .track { width: 72%; color: var(--signal); }
-  .spark { height: 12px; fill: none; }
+  .spark, .track { width: 66%; color: var(--signal); }
+  .spark { height: 10px; fill: none; }
   .track {
-    height: 3px;
-    border-radius: 2px;
+    height: 2.5px;
+    border-radius: 3px;
     background: var(--subtle);
     overflow: hidden;
   }
   .track i {
     display: block;
     height: 100%;
-    background: currentColor;
+    background: linear-gradient(90deg, color-mix(in srgb, currentColor 69%, var(--background)), currentColor);
     border-radius: inherit;
     transform-origin: left;
     transition: transform 190ms var(--ease);
@@ -927,15 +953,15 @@
     font-size: 10px;
     font-weight: 550;
   }
-  .source :global(.mark) { zoom: .67; filter: grayscale(1); }
+  .source :global(.mark) { zoom: .62; filter: grayscale(1); opacity: .88; }
   .source:not(:has(> span:not(.mark)))::after {
     content: "";
     position: absolute;
     right: 0;
     bottom: 0;
-    width: 9px;
-    height: 9px;
-    border: 1.5px solid var(--hover);
+    width: 8px;
+    height: 8px;
+    border: 1.5px solid light-dark(#f4f7fc, #252f3c);
     border-radius: 50%;
     background: var(--signal);
   }

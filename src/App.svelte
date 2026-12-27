@@ -8,6 +8,7 @@
   import icon from "./lib/assets/app-icon.png";
   import AgentManager from "./lib/components/AgentManager.svelte";
   import CloseDialog from "./lib/components/CloseDialog.svelte";
+  import UpdateDialog from "./lib/components/UpdateDialog.svelte";
   import UsageDashboard from "./lib/components/UsageDashboard.svelte";
   import LaunchScreen from "./lib/components/LaunchScreen.svelte";
   import ToggleSwitch from "./lib/components/ToggleSwitch.svelte";
@@ -46,6 +47,7 @@
   const selectionKey = "desktop-agent-selection";
   let manager: ReturnType<typeof AgentManager>;
   let closeDialog: ReturnType<typeof CloseDialog>;
+  let updates: ReturnType<typeof UpdateDialog>;
   let selected = $state.raw<string[] | null>(loadSelection());
   let sample = $state.raw<Snapshot | null>(null);
   // 统计和明细已由采样器按范围筛选，完整的候选列表只交给管理窗口。
@@ -252,9 +254,10 @@
   });
 
   onMount(() => {
-    type Action = "agents" | "ball" | "shown" | "hidden" | "close" | "quit" | "quit-hidden";
+    type Action = "agents" | "ball" | "update" | "shown" | "hidden" | "close" | "quit" | "quit-hidden";
     const unlisten = getCurrentWindow().listen<Action>("tide-tray", ({ payload }) => {
       if (payload === "shown" || payload === "hidden") background = payload === "hidden";
+      else if (payload === "update") void updates.open();
       else if (payload === "agents") navigate("agents");
       else if (payload === "ball") void toggleBall(!ball);
       else void closeDialog.open(payload);
@@ -284,6 +287,7 @@
 {/snippet}
 
 <CloseDialog bind:this={closeDialog} {ball} />
+<UpdateDialog bind:this={updates} />
 
 {#if launching}
   <LaunchScreen />
@@ -419,6 +423,9 @@
         </span>
       {/if}
     {/if}
+    <button class="update" aria-haspopup="dialog" title="检查 Tide 更新" aria-label="检查更新" onclick={() => updates.open()}>
+      <Icon name="tray" size={14} /><span>检查更新</span>
+    </button>
     {#if warnings.length}
       <button class="warnings" popovertarget="sample-warnings">
         {warnings.length} 条提示<Icon name="down" size={13} />
@@ -607,6 +614,7 @@
   footer button { height: 23px; padding: 0 8px; border-radius: 5px; }
   footer button :global(svg) { color: var(--t3); }
   footer button:hover :global(svg), .rate :global(svg) { color: var(--highlight); }
+  .update { gap: 5px; }
   .totals { gap: 10px; margin-left: auto; margin-right: -8px; }
   .history { gap: 4px; }
   .history b { color: var(--t1); font-weight: 600; }
@@ -750,6 +758,7 @@
     footer button { padding: 0 5px; }
     .importing progress { display: none; }
     .sample::after { margin-left: 2px; }
+    footer:has(.importing) .update span { display: none; }
   }
   @media (max-width: 940px) {
     header { gap: 12px; }

@@ -40,6 +40,7 @@
 </script>
 
 <dialog
+  class="tide-prompt"
   bind:this={dialog}
   aria-labelledby="close-title"
   aria-describedby="close-note"
@@ -68,48 +69,3 @@
     {/if}
   </footer>
 </dialog>
-
-<style>
-  dialog {
-    width: min(386px, calc(100vw - 40px));
-    margin: auto;
-    padding: 20px;
-    color: var(--t1);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    box-shadow: 0 18px 64px #0b122535;
-    font: 400 13px/1.65 var(--font-ui);
-  }
-  dialog::backdrop { background: light-dark(#15233e42, #0008); }
-  header, footer { display: flex; align-items: center; gap: 10px; }
-  img { border-radius: 26%; box-shadow: 0 1px 5px #0b122520; }
-  h2 { font-size: 16px; font-weight: 600; }
-  p { color: var(--t2); margin: 12px 0 0; text-wrap: pretty; }
-  [role="alert"] { color: light-dark(#ad322c, #ffb0a7); overflow-wrap: anywhere; }
-  footer { margin-top: 21px; justify-content: flex-end; }
-  button {
-    padding: 5px 13px;
-    border: 1px solid var(--border);
-    border-radius: 7px;
-    background: var(--surface-2);
-    color: var(--t1);
-    font: inherit;
-    font-weight: 500;
-    cursor: var(--cursor-action);
-    transition: background-color var(--t-fast), color var(--t-fast);
-  }
-  .exit { margin-right: auto; margin-left: -8px; padding-inline: 8px; background: none; border-color: transparent; color: var(--t2); }
-  button:enabled:hover { background: var(--surface-hover); }
-  .exit:enabled:hover { color: light-dark(#ad322c, #ffb0a7); }
-  .primary { background: var(--tide); color: var(--tide-on); border-color: transparent; }
-  .primary:enabled:hover { background: color-mix(in srgb, var(--tide) 89%, var(--t1)); }
-  button:focus-visible { outline: 2px solid var(--tide); outline-offset: 2px; }
-  button:disabled { opacity: .55; cursor: default; }
-  @media (prefers-reduced-motion: no-preference) {
-    dialog[open] { animation: enter var(--t-normal) var(--ease-out); }
-    dialog[open]::backdrop { animation: shade var(--t-fast) ease-out; }
-    @keyframes enter { from { opacity: .68; transform: translateY(4px) scale(.99); } }
-    @keyframes shade { from { opacity: 0; } }
-  }
-</style>

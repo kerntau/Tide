@@ -76,6 +76,13 @@ export interface ChartSegment {
 }
 
 export interface ModelSummary {
+  rates?: {
+    rate: import("../monitor/types").RequestRow["rate"] | null;
+    issue: import("../monitor/types").RequestRow["price_issue"] | null;
+    count: number;
+    tokens: number;
+    cost: number;
+  }[];
   provider?: string;
   display_name: string;
   model_key: string;

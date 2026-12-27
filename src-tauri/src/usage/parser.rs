@@ -1,5 +1,7 @@
 use crate::commands::period::PeriodBounds;
-use crate::models::{ActiveBlock, ChartBucket, ChartSegment, ModelSummary, UsagePayload};
+use crate::models::{
+    ActiveBlock, ChartBucket, ChartSegment, ModelRateSummary, ModelSummary, UsagePayload,
+};
 use crate::monitor::{group_provider, Request};
 use crate::stats::change::ParsedChangeEvent;
 use crate::stats::project::{
@@ -105,9 +107,34 @@ struct SegmentAgg {
     cost: f64,
     tokens: u64,
     unpriced: bool,
+    rates: Vec<ModelRateSummary>,
 }
 
 impl SegmentAgg {
+    // 仅模型合计需要费率明细，时间轴上的每个点不再复制一份。
+    fn add_model(&mut self, row: &Request) {
+        self.add(row);
+        let cost = row.usage.cost.unwrap_or_default();
+        let tokens = row.usage.total_tokens();
+        if let Some(band) = self
+            .rates
+            .iter_mut()
+            .find(|b| b.rate == row.rate && b.issue == row.price_issue)
+        {
+            band.count += 1;
+            band.tokens += tokens;
+            band.cost += cost;
+        } else {
+            self.rates.push(ModelRateSummary {
+                rate: row.rate,
+                issue: row.price_issue,
+                count: 1,
+                tokens,
+                cost,
+            });
+        }
+    }
+
     fn add(&mut self, row: &Request) {
         self.cost += row.usage.cost.unwrap_or_default();
         self.tokens += row.usage.total_tokens();
@@ -231,7 +258,7 @@ pub(crate) fn aggregate_period<'a>(
         groups
             .entry(key.clone())
             .or_insert_with(new_segment)
-            .add(row);
+            .add_model(row);
         let cost = row.usage.cost.unwrap_or_default();
         // 每次按相同顺序相加，切换分组时连浮点尾差也不会改变总额。
         bucket.total += cost;
@@ -290,14 +317,22 @@ pub(crate) fn aggregate_period<'a>(
         .collect();
     let model_breakdown = groups
         .into_iter()
-        .map(|(model_key, row)| ModelSummary {
-            model_key,
-            display_name: row.name,
-            provider: row.provider,
-            cost: row.cost,
-            tokens: row.tokens,
-            pricing_available: !row.unpriced,
-            change_stats: None,
+        .map(|(model_key, mut row)| {
+            row.rates.sort_by(|a, b| {
+                b.cost
+                    .total_cmp(&a.cost)
+                    .then_with(|| b.tokens.cmp(&a.tokens))
+            });
+            ModelSummary {
+                rates: row.rates,
+                model_key,
+                display_name: row.name,
+                provider: row.provider,
+                cost: row.cost,
+                tokens: row.tokens,
+                pricing_available: !row.unpriced,
+                change_stats: None,
+            }
         })
         .collect();
 

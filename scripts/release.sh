@@ -1,13 +1,14 @@
 #!/bin/bash
-# Usage: ./scripts/release.sh <version>
-# Example: ./scripts/release.sh 0.3.0
-#
-# Bumps version in all 3 files, commits, tags, and pushes.
-# The GitHub Actions release workflow picks up the tag and builds the native installers.
+# 用法：npm run release -- 0.26.1 [--prepare]
+# --prepare 只同步版本，供本机构建、核验并签名。默认流程继续提交和推送标签。
 
 set -e
 
 VERSION="$1"
+if [ -n "$2" ] && [ "$2" != "--prepare" ]; then
+  echo "未知的发布参数：$2"
+  exit 1
+fi
 if [ -z "$VERSION" ]; then
   git fetch --tags --quiet
   echo "Latest tag: $(git tag -l 'v*' --sort=-v:refname | head -1)"
@@ -62,26 +63,20 @@ else
   sed -i "s/^version = \".*\"/version = \"$VERSION\"/" src-tauri/Cargo.toml
 fi
 
-# 2. src-tauri/tauri.conf.json
+# 同步应用清单和前端锁文件，避免改动无关的格式。
 python -c "
-import json, sys
-with open('src-tauri/tauri.conf.json') as f:
-    d = json.load(f)
-d['version'] = '$VERSION'
-with open('src-tauri/tauri.conf.json', 'w') as f:
-    json.dump(d, f, indent=2)
-    f.write('\n')
-"
-
-# 3. package.json
-python -c "
-import json
-with open('package.json') as f:
-    d = json.load(f)
-d['version'] = '$VERSION'
-with open('package.json', 'w') as f:
-    json.dump(d, f, indent=2)
-    f.write('\n')
+import json, re
+from pathlib import Path
+for file in ['src-tauri/tauri.conf.json', 'package.json', 'package-lock.json']:
+    path = Path(file)
+    text = path.read_text(encoding='utf-8')
+    count = 2 if file == 'package-lock.json' else 1
+    text = re.sub(r'(\"version\": )\"[^\"]+\"', r'\g<1>\"$VERSION\"', text, count=count)
+    data = json.loads(text)
+    assert data['version'] == '$VERSION'
+    if file == 'package-lock.json':
+        assert data['packages']['']['version'] == '$VERSION'
+    path.write_text(text, encoding='utf-8', newline='\\n')
 "
 
 echo "Bumped version to $VERSION in all 3 files."
@@ -118,6 +113,11 @@ if [ "$CARGO_VERSION" != "$VERSION" ] || [ "$TAURI_VERSION" != "$VERSION" ] || [
   exit 1
 fi
 
+if [ "$2" = "--prepare" ]; then
+  echo "已同步 $TAG，未提交或推送。"
+  exit 0
+fi
+
 # ── Commit, tag, push ─────────────────────────────────────────────────────────
 # Note: the pre-commit hook runs all checks (svelte-check, vitest, cargo fmt,
 # cargo clippy, cargo test) before the commit is created.
@@ -129,6 +129,6 @@ git push origin main
 git push origin "$TAG"
 
 echo ""
-echo "✓ Released $TAG"
-echo "  GitHub Actions will now build, sign where configured, and publish the installers."
-echo "  Track progress: https://github.com/kerntau/Tide/actions"
+echo "已推送标签 $TAG"
+echo "已启用远程签名时可在 https://github.com/kerntau/Tide/actions 查看构建进度。"
+echo "未启用远程签名时，请发布本地签名包和配套更新清单。"

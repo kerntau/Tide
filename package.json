@@ -1,7 +1,7 @@
 {
   "name": "tide",
   "private": true,
-  "version": "0.26.0",
+  "version": "0.26.1",
   "type": "module",
   "scripts": {
     "release": "bash scripts/release.sh",
@@ -21,11 +21,12 @@
     "test:all": "npm run test:rust && npm run test"
   },
   "dependencies": {
-    "@tauri-apps/api": "~2.13.0"
+    "@tauri-apps/api": "~2.13.0",
+    "@tauri-apps/plugin-updater": "^2.14.1"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.1.2",
-    "@tauri-apps/cli": "^2",
+    "@tauri-apps/cli": "^2.13.1",
     "@vitest/coverage-v8": "^4.1.11",
     "svelte": "^5",
     "svelte-check": "^4.4.5",

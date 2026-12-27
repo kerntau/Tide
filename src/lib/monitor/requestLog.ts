@@ -1,5 +1,5 @@
 // 由 CC Switch 的 requestLogColumns.ts 适配。列顺序、固定列与个人偏好共用一个定义。
-import { type RequestRow, type Usage, activityLabels, totalTokens } from "./types";
+import { type RequestRow, type Usage, activityLabels, totalTokens, fmtInt } from "./types";
 
 export const REQUEST_LOG_COLUMNS = [
   { id: "time", label: "时间", defaultVisible: true, locked: true },
@@ -14,9 +14,9 @@ export const REQUEST_LOG_COLUMNS = [
   { id: "input", label: "输入", defaultVisible: true },
   { id: "output", label: "输出", defaultVisible: true },
   { id: "cache_write", label: "缓存写入", defaultVisible: true, minWidth: 1230 },
-  { id: "cache_read", label: "缓存读取", defaultVisible: true },
+  { id: "cache_read", label: "缓存读取", defaultVisible: true, minWidth: 930 },
   { id: "hitRate", label: "命中率", defaultVisible: true },
-  { id: "cost", label: "费用", defaultVisible: true, minWidth: 930 },
+  { id: "cost", label: "费用", defaultVisible: true },
   { id: "first_ms", label: "首字耗时", defaultVisible: true, minWidth: 1020 },
   { id: "duration_ms", label: "耗时", defaultVisible: true },
   { id: "speed", label: "速度", defaultVisible: true, minWidth: 850 },
@@ -147,6 +147,52 @@ export function requestModel(row: RequestRow): string {
   return row.model || row.actual || row.sent || row.requested || "";
 }
 
+const tiers = { standard: "标准", long: "长上下文", peak: "高峰时段", off_peak: "空闲时段" };
+const services = { standard: "", fast: "快速", ultrafast: "超快速", batch: "批量", flex: "弹性" };
+
+/** 使用后端已经匹配的档位，界面不再按模型名推算费率。 */
+export function priceBand(rate: RequestRow["rate"]) {
+  if (!rate) return "未计价";
+  const service = services[rate.service];
+  const tier = rate.tier === "standard" && rate.threshold ? "短上下文" : tiers[rate.tier];
+  return service ? (tier === "标准" ? service : tier + " · " + service) : tier;
+}
+
+/** 说明当前档位采用的输入总量或时间规则。 */
+export function priceRule(rate: RequestRow["rate"], input: number, turn: boolean) {
+  if (rate?.threshold) {
+    const sign = rate.tier === "long" ? ">" : "≤";
+    return (turn ? "整轮输入" : "本次输入") + "（含缓存）" + fmtInt(input) + " " + sign + " " + fmtInt(rate.threshold) + " Token";
+  }
+  if (rate?.tier === "peak" || rate?.tier === "off_peak") {
+    return "按记录时间计价。北京时间周一至周五 09:00–12:00、14:00–18:00 为高峰，法定节假日除外。";
+  }
+  return "";
+}
+
+/** 区分缺少单价与缺少确定档位所需的逐笔记录。 */
+export function priceIssue(issue: RequestRow["price_issue"]) {
+  if (issue === "turn_length") return "仅有整轮输入合计，无法判断每次请求是否超过长上下文阈值。";
+  if (issue === "service") return "该模型的服务档位暂无对应的官方单价。";
+  return "未匹配到官方单价，仅统计用量。";
+}
+
+/** 按原币列出互斥的计费项，长时写入是总写入的子集，推理已计入输出。 */
+export function feeLines(row: RequestRow) {
+  if (!row.rate) return [];
+  const { usage, rate } = row;
+  const long = Math.min(row.long_write ?? 0, usage.cache_write);
+  const openai = requestModel(row).startsWith("gpt-");
+  const shortName = rate.write === rate.long_write ? "缓存写入" : openai ? "写入 30 分钟" : "写入 5 分钟";
+  return [
+    { name: "新输入", count: usage.input, price: rate.input },
+    { name: "缓存读取", count: usage.cache_read, price: rate.read },
+    { name: shortName, count: usage.cache_write - long, price: rate.write },
+    { name: openai ? "写入 12 小时" : "写入 1 小时", count: long, price: rate.long_write },
+    { name: "输出", count: usage.output, price: rate.output },
+  ].filter((line) => line.count > 0);
+}
+
 /** 同名模型只列一次，保留请求、转发和实际返回的差异。 */
 export function modelRoute(row: RequestRow) {
   const labels = new Map<string, string[]>();
@@ -179,6 +225,7 @@ export function requestTotals(rows: RequestRow[], splitProviders = false) {
   let priced = 0;
   let billable = 0;
   const spend = new Map<string, number>();
+  const bands = new Map<string, { count: number; cost: number }>();
   for (const row of rows) {
     const tokens = totalTokens(row.usage);
     total += tokens;
@@ -190,6 +237,13 @@ export function requestTotals(rows: RequestRow[], splitProviders = false) {
     if (!row.usage.messages) continue;
     billable++;
     if (row.usage.cost == null) continue;
+    if (row.rate) {
+      const band = priceBand(row.rate);
+      const bucket = bands.get(band) ?? { count: 0, cost: 0 };
+      bucket.count++;
+      bucket.cost += row.usage.cost;
+      bands.set(band, bucket);
+    }
     const name = modelGroup(row, splitProviders);
     spend.set(name, (spend.get(name) ?? 0) + row.usage.cost);
     cost += row.usage.cost;
@@ -200,7 +254,8 @@ export function requestTotals(rows: RequestRow[], splitProviders = false) {
   const top = sorted.slice(0, 8);
   const rest = sorted.slice(8).reduce((sum, [, value]) => sum + value, 0);
   if (rest > 0) top.push(["其他", rest]);
-  return { total, cost: priced ? cost : null, priced, billable, top, speed: ms ? output * 1000 / ms : null,
+  const byTier = [...bands.entries()].sort(([, a], [, b]) => b.cost - a.cost);
+  return { total, cost: priced ? cost : null, priced, billable, top, byTier, speed: ms ? output * 1000 / ms : null,
     burn: ms ? timedTokens * 60000 / ms : null };
 }
 

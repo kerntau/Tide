@@ -21,12 +21,13 @@ const ALLOWED_LITERALS = new Set([
   "Kimi",
   "Gemini",
   "Tide",
+  "GitHub",
   "TokenMonitor",
 ]);
 
 // 中文句子中可嵌入产品名、协议名及用量单位，其余英文文案仍须通过词条管理。
 function hasUntranslatedCopy(text) {
-  const copy = text.replace(/\b(?:Claude Desktop|Tide|TokenMonitor|Agent|Token|tok\/s|tok\/min|tok|CPU|PID|TCP|HTTP|IPv4|IPv6)\b/g, "");
+  const copy = text.replace(/\b(?:Claude Desktop|Tide|GitHub|TokenMonitor|Agent|Token|tok\/s|tok\/min|tok|CPU|PID|TCP|HTTP|IPv4|IPv6)\b/g, "");
   return /[A-Za-z]{2,}/.test(copy) && !ALLOWED_LITERALS.has(text);
 }
 
