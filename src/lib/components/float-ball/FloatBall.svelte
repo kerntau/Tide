@@ -222,11 +222,11 @@
     }
   }
 
-  async function refreshSummary() {
+  async function refreshSummary(waitMs?: number) {
     if (refreshing) return;
     refreshing = true;
     try {
-      const next = await invoke<BallSummary | null>("ball_summary", { incremental: summary != null });
+      const next = await invoke<BallSummary | null>("ball_summary", { incremental: summary != null, waitMs });
       if (!next) return;
       recordSpeed(next);
       summary = next;
@@ -446,10 +446,13 @@
     let stopped = false;
     async function sample() {
       const start = performance.now();
-      await refreshSummary();
+      const interval = expanded ? 140 : summary?.sessions ? 220 : undefined;
+      await refreshSummary(interval);
       if (stopped) return;
       const period = expanded ? 140 : summary?.sessions ? 220 : 800;
-      timer = window.setTimeout(sample, Math.max(50, period - (performance.now() - start)));
+      // 长轮询返回后按最后一次原生采样重新计时，避免补发一轮空请求。
+      const elapsed = performance.now() - start;
+      timer = window.setTimeout(sample, elapsed >= period ? period : Math.max(50, period - elapsed));
     }
     void sample();
     if (FIXED_WINDOW) {
@@ -687,8 +690,10 @@
     overflow: hidden;
     mask-image: linear-gradient(to var(--fade-to), transparent, #000 28px);
   }
+  /* 动画结束后释放面板的蒙版和合成层，保留收起时圆面的命中区域。 */
+  .capsule:not(.expanded) .reveal { visibility: hidden; mask-image: none; }
   @media (prefers-reduced-motion: no-preference) {
-    .capsule, .panel { will-change: transform; }
+    .capsule.expanded, .capsule.expanded .panel { will-change: transform; }
   }
   .panel { transform: translateX(var(--counter)); }
   .capsule.expanded, .capsule.expanded .panel { transition: transform var(--fold); }

@@ -41,7 +41,41 @@ fn show_main_window(app: tauri::AppHandle, target: Option<InspectTarget>) -> Res
     Ok(())
 }
 
-fn publish_visibility(window: &impl Emitter<tauri::Wry>, visible: bool) {
+/// 后台页仍要接收托盘事件，只降低内存目标，恢复时立即恢复正常缓存策略。
+#[cfg(windows)]
+fn set_idle_memory(window: &tauri::WebviewWindow, idle: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows_core::Interface;
+
+    if let Err(error) = window.with_webview(move |view| {
+        // COM 对象只在 WebView 所在的主线程使用，旧运行时没有此接口则沿用系统默认策略。
+        let level = if idle {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+        } else {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+        };
+        let result = unsafe {
+            view.controller()
+                .CoreWebView2()
+                .and_then(|webview| webview.cast::<ICoreWebView2_19>())
+                .and_then(|webview| webview.SetMemoryUsageTargetLevel(level))
+        };
+        if let Err(error) = result {
+            tracing::debug!(%error, "当前 WebView2 无法切换内存策略");
+        }
+    }) {
+        tracing::warn!(%error, "无法设置窗口内存策略");
+    }
+}
+
+fn publish_visibility(window: &(impl Emitter<tauri::Wry> + Manager<tauri::Wry>), visible: bool) {
+    #[cfg(windows)]
+    if let Some(main) = window.get_webview_window("main") {
+        set_idle_memory(&main, !visible);
+    }
     let event = if visible { "shown" } else { "hidden" };
     if let Err(error) = window.emit_to("main", "tide-tray", event) {
         tracing::warn!("通知窗口显示状态失败：{error}");

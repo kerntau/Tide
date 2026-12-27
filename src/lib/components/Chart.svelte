@@ -1218,14 +1218,15 @@
   .bar-group {
     transform-box: fill-box;
     transform-origin: center bottom;
-    animation: svgBarGrow var(--t-slow) var(--ease-out) both;
+    animation: svgBarGrow var(--t-slow) var(--ease-out) backwards;
     animation-delay: var(--delay, 0s);
   }
   @keyframes svgBarGrow {
     from { transform: scaleY(0); }
     to   { transform: scaleY(1); }
   }
-  .bar-seg { transition: opacity var(--t-fast) ease; will-change: opacity; }
+  /* 图表可能有数百个分段，仅在交互时过渡，不为每一段长期保留合成层。 */
+  .bar-seg { transition: opacity var(--t-fast) ease; }
 
   /* Pie / donut chart */
   .chart-body.pie-mode { align-items: center; }
@@ -1246,7 +1247,7 @@
   .pie-rings {
     transform-box: fill-box;
     transform-origin: center;
-    animation: pieRingsIn var(--t-slow) var(--ease-out) both;
+    animation: pieRingsIn var(--t-slow) var(--ease-out) backwards;
   }
   @keyframes pieRingsIn {
     from { opacity: 0; transform: rotate(-12deg) scale(0.94); }
@@ -1256,7 +1257,6 @@
     pointer-events: none;
     opacity: 0.92;
     transition: opacity var(--t-fast) ease, filter var(--t-fast) ease;
-    will-change: opacity, filter;
   }
   .pie-slice.dim { opacity: 0.28; }
   .pie-slice.active {

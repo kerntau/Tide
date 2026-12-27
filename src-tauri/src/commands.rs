@@ -100,8 +100,18 @@ pub(crate) async fn desktop_usage(
 pub(crate) async fn ball_summary(
     state: tauri::State<'_, AppState>,
     incremental: Option<bool>,
+    wait_ms: Option<u64>,
 ) -> Result<Option<BallSummary>, String> {
-    state
-        .access(move |m| m.ball_summary(incremental.unwrap_or_default()))
-        .await
+    let incremental = incremental.unwrap_or_default();
+    let interval = wait_ms.filter(|ms| (100..=300).contains(ms));
+    let start = std::time::Instant::now();
+    loop {
+        let next = state.access(move |m| m.ball_summary(incremental)).await?;
+        // 连续空采样留在原生端。等待期间释放采集器，切页、展开和退出都无需等锁。
+        let Some(ms) = interval.filter(|_| next.is_none() && start.elapsed().as_millis() < 800)
+        else {
+            return Ok(next);
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+    }
 }

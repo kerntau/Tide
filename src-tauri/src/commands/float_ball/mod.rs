@@ -468,6 +468,8 @@ pub async fn create_float_ball(app: tauri::AppHandle) -> Result<(), String> {
     setup_linux_fixed_window(&window, &sizes);
     #[cfg(not(target_os = "windows"))]
     update_hit_region(&window, initial_direction, false, &sizes);
+    #[cfg(windows)]
+    crate::set_idle_memory(&window, true);
     spawn_display_watch(app.clone());
 
     // Linux WMs may ignore the first set_position; retry with backoff.
@@ -640,6 +642,9 @@ pub async fn set_float_ball_expanded(
     float_state.expand_direction = direction;
     float_state.expanded = expanded;
     float_state.drag_grab = None;
+    drop(float_state);
+    #[cfg(windows)]
+    crate::set_idle_memory(&window, !expanded);
 
     Ok(FloatBallLayout {
         expand_direction: direction,
