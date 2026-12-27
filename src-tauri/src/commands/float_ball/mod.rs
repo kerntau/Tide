@@ -1,3 +1,5 @@
+#[cfg(target_os = "windows")]
+mod frame;
 mod layout;
 
 pub(crate) use layout::FloatBallState;
@@ -195,43 +197,6 @@ fn capsule_region(
     }
 }
 
-// Tao 的无装饰顶层窗口仍带 WS_CAPTION。重画透明区域时，系统会把标题和图标绘制在玻璃下面。
-#[cfg(target_os = "windows")]
-fn clear_float_ball_frame(hwnd: windows_sys::Win32::Foundation::HWND) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE, SWP_FRAMECHANGED,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_CAPTION, WS_EX_CLIENTEDGE,
-        WS_EX_WINDOWEDGE, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
-    };
-    // 仅在系统恢复了边框时通知它重算非客户区，正常收放不调整坐标或尺寸。
-    unsafe {
-        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
-        let extended = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-        let frameless = (style & !(WS_CAPTION | WS_SYSMENU | WS_THICKFRAME)) | WS_POPUP;
-        let flat = extended & !(WS_EX_CLIENTEDGE | WS_EX_WINDOWEDGE);
-        if style == frameless && extended == flat {
-            return;
-        }
-        SetWindowLongW(hwnd, GWL_STYLE, frameless as i32);
-        SetWindowLongW(hwnd, GWL_EXSTYLE, flat as i32);
-        if SetWindowPos(
-            hwnd,
-            std::ptr::null_mut(),
-            0,
-            0,
-            0,
-            0,
-            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-        ) == 0
-        {
-            tracing::warn!(
-                "清除悬浮球系统边框失败：{}",
-                std::io::Error::last_os_error()
-            );
-        }
-    }
-}
-
 #[cfg(target_os = "windows")]
 fn update_windows_hit_region(
     window: &WebviewWindow,
@@ -248,13 +213,13 @@ fn update_windows_hit_region(
     if size.width == 0 || size.height == 0 {
         return;
     }
-    clear_float_ball_frame(hwnd.0);
     let region = capsule_region(size.width as i32, size.height as i32, direction, expanded);
+    // 只更新裁剪。动画已由 WebView 合成，再要求系统擦除整个宿主窗口会露出底色。
     let hwnd = windows::Win32::Foundation::HWND(hwnd.0);
     unsafe {
         if region.is_invalid() {
             tracing::warn!("悬浮球圆角区域创建失败");
-        } else if SetWindowRgn(hwnd, Some(region), true) == 0 {
+        } else if SetWindowRgn(hwnd, Some(region), false) == 0 {
             // 仅设置成功时系统才接管区域句柄。
             let _ = DeleteObject(region.into());
             tracing::warn!("悬浮球圆角区域设置失败");
@@ -426,12 +391,16 @@ pub async fn create_float_ball(app: tauri::AppHandle) -> Result<(), String> {
         return Ok(());
     }
 
-    let window = tauri::WebviewWindowBuilder::new(
+    let builder = tauri::WebviewWindowBuilder::new(
         &app,
         "float-ball",
         tauri::WebviewUrl::App("float-ball.html".into()),
     )
-    .title("Tide 悬浮球")
+    .title(if cfg!(target_os = "windows") {
+        ""
+    } else {
+        "Tide 悬浮球"
+    })
     .inner_size(
         if FIXED_WINDOW { EXPANDED_W } else { BALL_SIZE },
         if FIXED_WINDOW { EXPANDED_H } else { BALL_SIZE },
@@ -446,9 +415,16 @@ pub async fn create_float_ball(app: tauri::AppHandle) -> Result<(), String> {
     .resizable(cfg!(target_os = "linux"))
     .maximizable(false)
     .minimizable(false)
-    .closable(false)
-    .build()
-    .map_err(|e| e.to_string())?;
+    .closable(false);
+    // WebView2 自行合成透明画面，不让宿主窗口缓存旧的标题栏位图。
+    #[cfg(target_os = "windows")]
+    let builder = builder.no_redirection_bitmap(true);
+    let window = builder.build().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "windows")]
+    if let Err(error) = frame::attach(&window).await {
+        let _ = window.destroy();
+        return Err(error);
+    }
 
     let scale = window.scale_factor().map_err(|e| e.to_string())?;
     let sizes = compute_scaled_sizes(scale);
@@ -488,10 +464,6 @@ pub async fn create_float_ball(app: tauri::AppHandle) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     update_windows_hit_region(&window, initial_direction, false);
     window.show().map_err(|e| e.to_string())?;
-    #[cfg(target_os = "windows")]
-    if let Ok(hwnd) = window.hwnd() {
-        clear_float_ball_frame(hwnd.0);
-    }
     #[cfg(target_os = "linux")]
     setup_linux_fixed_window(&window, &sizes);
     #[cfg(not(target_os = "windows"))]
