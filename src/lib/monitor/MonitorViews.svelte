@@ -36,6 +36,12 @@
   let period = $state("recent");
   let requestLog: ReturnType<typeof RequestLog>;
 
+  /** 从悬浮球的总吞吐量进入，清除之前的单一来源筛选。 */
+  export function showAllLive() {
+    liveAgent = "";
+    navigate("live");
+  }
+
   /** 在明细中展示指定 Agent 的完整会话。 */
   export function openSession(id: string, agent: string) {
     requestLog.filterSession(id, agent);

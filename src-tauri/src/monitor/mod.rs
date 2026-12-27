@@ -356,7 +356,8 @@ pub struct Monitor {
     process_scan: bool,
     files: HashMap<PathBuf, files::FileState>,
     hot_files: Vec<(AgentKind, PathBuf)>,
-    // 同一秒内仅在会话、请求计时或回填进度变化时重建主窗口快照。
+    // 同一秒内仅在会话、请求计时或回填进度变化时重建相应窗口的快照。
+    last_ball: Option<(i64, u64, u64)>,
     last_desktop: Option<(i64, u64, u64, usize)>,
     changes: u64,
     last_scan: Option<Instant>,
@@ -403,6 +404,7 @@ impl Default for Monitor {
             process_scan: true,
             files: HashMap::new(),
             hot_files: Vec::new(),
+            last_ball: None,
             last_desktop: None,
             changes: 0,
             last_scan: None,
@@ -2146,6 +2148,7 @@ mod tests {
         monitor.apply_event(desktop, now + 2);
         let ball = monitor.ball_at(now + 2);
         assert_eq!(ball.agent, Some("claude-desktop"));
+        assert_eq!(ball.session, None);
         assert_eq!(ball.context_rate, None);
         assert_eq!(ball.cache_hit_rate, None);
         let _ = fs::remove_dir_all(&root);
@@ -2184,7 +2187,10 @@ mod tests {
                 .output,
             25
         );
-        let ball = monitor.ball_at(now);
+        let ball = monitor.ball_update(now, false).unwrap();
+        assert_eq!(ball.session.as_deref(), Some("room"));
+        assert!(monitor.ball_update(now, true).is_none());
+        assert_eq!(monitor.ball_update(now + 5, true).unwrap().throughput, 0.0);
         assert_eq!((ball.throughput, ball.cache_hit_rate), (15.0, Some(0.75)));
         assert_eq!(s.totals.throughput, 1.25);
         set_mtime(&path, now + ACTIVE_SECS);
@@ -2252,14 +2258,23 @@ mod tests {
         let mut roots = Roots::default();
         roots.push(AgentKind::ClaudeCode, root.path());
         let mut monitor = Monitor::with_roots(roots);
-        assert_eq!(monitor.ball_summary().unwrap().today_tokens, 0);
+        assert_eq!(
+            monitor.ball_summary(false).unwrap().unwrap().today_tokens,
+            0
+        );
         let reply = serde_json::json!({"type":"assistant","sessionId":"s","timestamp":iso(now),
             "message":{"id":"m","model":"m","usage":{"input_tokens":23,"output_tokens":18}}});
         write_jsonl(&root.path().join("s.jsonl"), &[reply.to_string()], now);
         monitor.last_scan = None;
-        assert_eq!(monitor.ball_summary().unwrap().today_tokens, 41);
+        assert_eq!(
+            monitor.ball_summary(false).unwrap().unwrap().today_tokens,
+            41
+        );
         monitor.last_scan = None;
-        assert_eq!(monitor.ball_summary().unwrap().today_tokens, 41);
+        assert_eq!(
+            monitor.ball_summary(false).unwrap().unwrap().today_tokens,
+            41
+        );
         assert!(monitor.last_process_scan.is_none());
         assert_eq!(monitor.snapshot().unwrap().history_count, 1);
         assert!(monitor.last_process_scan.is_some());
@@ -2304,6 +2319,7 @@ mod tests {
         assert_eq!(snapshot.active_sessions[0].agent, "claude-desktop");
         assert_eq!(snapshot.active_sessions[0].activity, Activity::Working);
         assert_eq!(snapshot.history_count, 0);
+        assert!(monitor.ball_update(now, true).unwrap().session.is_none());
         let scan = monitor.last_scan;
         let reply = serde_json::json!({"type":"assistant","sessionId":"s","requestRef":"r","timestamp":iso(now),
             "message":{"id":"m","model":"m","usage":{"input_tokens":20,"cache_read_input_tokens":80,"output_tokens":125}}});
@@ -2311,9 +2327,10 @@ mod tests {
         writeln!(file, "{reply}").unwrap();
         drop(file);
         set_mtime(&path, now);
-        let ball = monitor.ball_summary().unwrap();
+        let ball = monitor.ball_summary(true).unwrap().unwrap();
         assert_eq!(monitor.last_scan, scan);
         assert_eq!(ball.agent, Some("claude-desktop"));
+        assert_eq!(ball.session.as_deref(), Some("s"));
         assert_eq!(ball.model.as_deref(), Some("m"));
         assert_eq!(ball.today_tokens, 225);
         assert_eq!(ball.recent_tokens, 225);
@@ -2326,8 +2343,9 @@ mod tests {
         monitor
             .select_agents(Some(vec!["claude-code".into()]))
             .unwrap();
-        let hidden = monitor.ball_at(now);
+        let hidden = monitor.ball_update(now, true).unwrap();
         assert_eq!(hidden.agent, None);
+        assert_eq!(hidden.session, None);
         assert_eq!(hidden.today_tokens, 0);
         assert_eq!(hidden.throughput, 0.0);
         let _ = fs::remove_dir_all(root);

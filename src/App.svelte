@@ -313,7 +313,18 @@
 
   onMount(() => {
     type Action = "agents" | "ball" | "update" | "shown" | "hidden" | "close" | "quit" | "quit-hidden";
-    const unlisten = getCurrentWindow().listen<Action>("tide-tray", ({ payload }) => {
+    type Target = { view: "agents" | "live" } | { view: "session"; agent: string; session: string };
+    const desktop = getCurrentWindow();
+    const inspect = desktop.listen<Target>("tide-inspect", async ({ payload }) => {
+      // 启动阶段球可能先收到数据，先挂载监控页再传递会话或清除旧的来源筛选。
+      if (!sample) await sampling;
+      if (payload.view === "session") await openSession(payload.session, payload.agent);
+      else if (payload.view === "live" && monitor) monitor.showAllLive();
+      else navigate(payload.view);
+    }).catch((error) => {
+      ballError = "无法连接悬浮球，" + String(error);
+    });
+    const unlisten = desktop.listen<Action>("tide-tray", ({ payload }) => {
       if (payload === "shown" || payload === "hidden") {
         background = payload === "hidden";
         if (!background) refresh();
@@ -328,7 +339,10 @@
     // 首次采样先将所选 Agent 同步给两个窗口共用的采集器。
     refresh();
     if (localStorage.getItem("desktop-ball") !== "false") void toggleBall(true);
-    return () => { void unlisten.then((stop) => stop?.()); };
+    return () => {
+      void inspect.then((stop) => stop?.());
+      void unlisten.then((stop) => stop?.());
+    };
   });
 </script>
 

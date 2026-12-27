@@ -32,6 +32,7 @@
     today_tokens: number;
     recent_tokens: number;
     agent: string | null;
+    session: string | null;
     model: string | null;
     display_model: string | null;
     response_model: string | null;
@@ -99,13 +100,14 @@
     if (!summary) return "—";
     const tokens = summary.today_tokens;
     const amount = formatChineseNumber(tokens, { decimals: 2 });
-    if (amount.length <= 5) return amount;
-    return formatChineseNumber(tokens, { decimals: amount.length <= 6 ? 1 : 0 });
+    if (amount.length <= 6) return amount;
+    return formatChineseNumber(tokens, { decimals: amount.length <= 7 ? 1 : 0 });
   });
   // 反重力在响应结束时一次写入用量，等待期间不能把上轮的生成速度当作实时吞吐。
   const usePrevious = $derived(summary?.agent === "antigravity" && summary.throughput === 0);
-  const speedValue = $derived(usePrevious ? summary?.last_speed : summary?.throughput);
-  const speedLabel = $derived(usePrevious && speedValue != null ? "上次速度" : "近5秒总速");
+  const speedValue = $derived(usePrevious ? summary?.last_speed
+    : summary?.sessions || summary?.throughput ? summary.throughput : null);
+  const speedLabel = $derived(usePrevious && speedValue != null ? "上次速度" : "5 秒均速");
   const speed = $derived(speedValue == null ? "—"
     : speedValue >= 1000 ? formatChineseNumber(Math.round(speedValue)) : speedValue.toFixed(1));
   const generation = $derived.by(() => {
@@ -122,8 +124,16 @@
   const thirdValue = $derived(showInput && summary?.last_input != null
     ? formatChineseNumber(summary.last_input)
     : percent(summary?.context_rate));
-  const delta = $derived(summary?.recent_tokens ? formatChineseNumber(summary.recent_tokens) : "");
+  const delta = $derived.by(() => {
+    if (!summary?.recent_tokens) return "";
+    const value = formatChineseNumber(summary.recent_tokens);
+    return value.length <= 4 ? value : formatChineseNumber(summary.recent_tokens, { decimals: 0 });
+  });
   const description = $derived(summary
+    ? "今日 " + summary.today_tokens.toLocaleString("zh-CN") + " Token · 近 5 秒新增 " + summary.recent_tokens.toLocaleString("zh-CN")
+    : sampleFailed ? "采样失败，正在重试" : "正在读取本地用量");
+  const sessionAction = $derived(summary?.session ? "查看本次会话的请求" : "查看 Agent 速览");
+  const sessionHint = $derived(summary
     ? [
         source && summary.last_activity ? source + " · 最近活动 " + fmtTime(summary.last_activity) : "暂无活跃会话",
         [...new Set([
@@ -139,19 +149,18 @@
         ].filter(Boolean).join(" · "),
         summary.price_issue && priceIssue(summary.price_issue),
         summary.rate?.threshold && priceRule(summary.rate, summary.last_input ?? 0, summary.turn_summary),
-        "今日 " + summary.today_tokens.toLocaleString("zh-CN") + " Token · 近 5 秒新增 " + summary.recent_tokens.toLocaleString("zh-CN"),
-        summary.sessions + " 个活跃会话 · 采样 " + fmtTime(summary.sampled_at),
+        summary.cache_hit_rate != null && "最近请求缓存命中 " + percent(summary.cache_hit_rate),
+        showInput && "未报告上下文上限，最近输入含缓存。",
+        sessionAction,
       ].filter(Boolean).join("\n")
-    : sampleFailed ? "采样失败，正在重试" : "正在读取本地用量");
-  const panelHint = $derived([
-    description,
+    : description);
+  const speedHint = $derived([
     usePrevious
-      ? speedValue != null ? "上次速度取当前会话最近一次已完成请求的输出速度。" : "等待反重力写入生成耗时与输出量。"
-      : "吞吐量为所选 Agent 近 5 秒平均输出，折线显示近 20 秒的变化。",
-    "缓存命中率取最近活跃会话的最新请求。",
-    showInput ? "会话未报告上下文上限，显示最近请求的输入量（含缓存）。" : "上下文取最近活跃会话。",
-    "单击打开 Tide",
-  ].join("\n"));
+      ? speedValue != null ? "当前会话上次已完成请求的输出速度" : "等待 Antigravity 写入耗时与输出量"
+      : "所选 Agent 近 5 秒平均输出 · 折线为近 20 秒趋势",
+    summary && summary.sessions + " 个活跃会话 · 采样 " + fmtTime(summary.sampled_at),
+    "查看运行总览",
+  ].filter(Boolean).join("\n"));
 
   let capsule: HTMLDivElement;
   let closing = $state(false);
@@ -217,7 +226,8 @@
     if (refreshing) return;
     refreshing = true;
     try {
-      const next = await invoke<BallSummary>("ball_summary");
+      const next = await invoke<BallSummary | null>("ball_summary", { incremental: summary != null });
+      if (!next) return;
       recordSpeed(next);
       summary = next;
       sampleFailed = false;
@@ -231,9 +241,16 @@
     }
   }
 
-  async function openDashboard() {
+  // 在按下时锁定目标，避免并发会话恰好在抬起前切换。
+  const sessionTarget = $derived(summary?.session && summary.agent
+    ? { view: "session", agent: summary.agent, session: summary.session }
+    : { view: "agents" });
+  let pressedTarget: typeof sessionTarget | undefined;
+
+  async function openDashboard(target: typeof sessionTarget | { view: "live" }) {
+    pressedTarget = undefined;
     try {
-      await invoke("show_main_window");
+      await invoke("show_main_window", { target });
       await setExpanded(false, "dashboard");
     } catch (error) {
       console.error("打开 Tide 失败", error);
@@ -485,24 +502,22 @@
       {#if !sampleFailed}<img src={tideIcon} alt="Tide" draggable="false" />{/if}
       {sampleFailed ? "重试中" : "今日"}
     </span>
-    <strong class:compact={today.length >= 5}>{today}</strong>
-    <span class="ball-unit" class:delta={!!delta}>
+    <strong class:compact={today.length >= 5} class:long={today.length >= 6}>{today}</strong>
+    <span class="ball-unit" class:delta={!!delta} class:long={delta.length > 4}>
       {#if delta}5秒 +{delta}{:else}Token{/if}
     </span>
   </button>
   <div class="glass-clip">
     <div bind:this={capsule} class="capsule" class:expanded class:closing>
       <div class="reveal">
-        <button
-          type="button"
-          class="panel"
-          inert={!expanded || closing}
-          onclick={openDashboard}
-          aria-label={[source, model, "打开 Tide", speedLabel + " " + (speedValue != null ? speed + " Token 每秒" : "暂无数据"),
-            generation, "缓存命中 " + percent(summary?.cache_hit_rate), thirdLabel + " " + thirdValue].filter(Boolean).join("，")}
-          title={panelHint}
-        >
-          <span class="session">
+        <div class="panel" inert={!expanded || closing}>
+          <button type="button" class="session"
+            onpointerdown={() => pressedTarget = sessionTarget}
+            onpointercancel={() => pressedTarget = undefined}
+            onclick={(event) => openDashboard(event.detail && pressedTarget ? pressedTarget : sessionTarget)}
+            aria-label={[source, model, generation, "缓存命中 " + percent(summary?.cache_hit_rate),
+              thirdLabel + " " + thirdValue, sessionAction].filter(Boolean).join("，")}
+            title={sessionHint}>
             <span class="identity">
               {#if summary?.agent}
                 <Mark id={summary.agent} name={source} />
@@ -525,8 +540,10 @@
                 <span class="track" aria-hidden="true"><i style:transform={"scaleX(" + Math.min(1, summary.context_rate) + ")"}></i></span>
               {/if}
             </span>
-          </span>
-          <span class="speed">
+          </button>
+          <button type="button" class="speed" onclick={() => openDashboard({ view: "live" })}
+            title={speedHint}
+            aria-label={speedLabel + " " + (speedValue != null ? speed + " Token 每秒" : "暂无数据") + "，查看运行总览"}>
             <span class="label"><Icon name="activity" size={12} />{speedLabel}</span>
             <strong>{speed}{#if speedValue != null}<small>tok/s</small>{/if}</strong>
             {#if generation}
@@ -540,8 +557,8 @@
                 {/if}
               </svg>
             {/if}
-          </span>
-        </button>
+          </button>
+        </div>
       </div>
     </div>
   </div>
@@ -721,17 +738,13 @@
     transition-timing-function: var(--ease);
   }
 
-  /* 复用应用图标，让黑 T 的白底融入圆盘，深色模式反向混合。 */
+  /* 与桌面和托盘共用白底黑标，避免透过玻璃的底色改变品牌图标。 */
   .ball-label img {
-    width: 14px;
-    height: 14px;
+    width: 13px;
+    height: 13px;
     pointer-events: none;
-    clip-path: inset(15% 10% round 1px);
-    mix-blend-mode: multiply;
-  }
-  :global(html[data-theme="dark"]) .ball-label img {
-    filter: invert(1) grayscale(1);
-    mix-blend-mode: screen;
+    border-radius: 3px;
+    background: white;
   }
   .ball-handle.active .ball-label { color: var(--text); }
 
@@ -797,8 +810,10 @@
     white-space: nowrap;
   }
 
+  .ball-unit.long { font-size: 8.5px; }
   .ball-handle strong { line-height: 20px; font-size: 15px; font-weight: 650; }
   .ball-handle strong.compact { font-size: 13.5px; }
+  .ball-handle strong.long { font-size: 12.5px; }
 
   .panel {
     width: 100%;
@@ -898,7 +913,10 @@
     transform-origin: left;
     transition: transform 190ms var(--ease);
   }
-  .panel:hover .model, .panel:focus-visible .model { color: var(--signal); }
+  .session, .speed { outline-offset: 2px; }
+  .session .model, .speed strong { transition: color 130ms var(--ease); }
+  .session:is(:hover, :focus-visible) .model,
+  .speed:is(:hover, :focus-visible) strong { color: var(--signal); }
 
   .spark .trace { transition: d 185ms var(--ease); }
   .spark circle { transition: cy 185ms var(--ease); }

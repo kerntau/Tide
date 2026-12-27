@@ -17,6 +17,7 @@ pub(crate) struct BallSummary {
     response_model: Option<String>,
     context: Option<super::ContextUsage>,
     sessions: usize,
+    pub(super) session: Option<String>,
     pub(super) agent: Option<&'static str>,
     pub(super) model: Option<String>,
     provider: Option<String>,
@@ -32,9 +33,19 @@ pub(crate) struct BallSummary {
 
 impl Monitor {
     /// 先读取日志增量，再用同一个时间点计算所有窗口。
-    pub(crate) fn ball_summary(&mut self) -> Result<BallSummary> {
+    pub(crate) fn ball_summary(&mut self, incremental: bool) -> Result<Option<BallSummary>> {
         self.poll_live()?;
-        Ok(self.ball_at(super::now_secs()))
+        Ok(self.ball_update(super::now_secs(), incremental))
+    }
+
+    // 同一秒内仍继续读新增记录，但不重复汇总、序列化和重绘未变的指标。
+    pub(super) fn ball_update(&mut self, now: i64, incremental: bool) -> Option<BallSummary> {
+        let stamp = (now, self.changes, self.requests.revision);
+        if incremental && self.last_ball == Some(stamp) {
+            return None;
+        }
+        self.last_ball = Some(stamp);
+        Some(self.ball_at(now))
     }
 
     pub(super) fn ball_at(&self, now: i64) -> BallSummary {
@@ -49,7 +60,9 @@ impl Monitor {
         let current = self
             .sessions
             .values()
-            .filter(|s| s.last_activity > now - ACTIVE_SECS && visible(s.agent))
+            .filter(|s| {
+                s.last_activity > now - ACTIVE_SECS && s.last_activity <= now && visible(s.agent)
+            })
             .inspect(|_| sessions += 1)
             .max_by_key(|s| {
                 let time = if s.pending.is_some() {
@@ -86,13 +99,16 @@ impl Monitor {
                 recent_tokens += event.usage.total_tokens();
                 output += event.usage.output;
             }
-            // 长生成只沿用同会话、同模型上一次已结算的数据，不能把旧输出算进 5 秒吞吐量。
+            // 切换模型后不能把旧模型的命中、单价和速度拼在新模型上。并发响应与速览按相同顺序取最新。
             if current.is_some_and(|s| {
                 s.agent == event.agent
                     && s.id == event.session
-                    && (pending.is_none() || s.model.as_ref() == Some(&event.model))
+                    && s.model.as_ref().is_none_or(|model| model == &event.model)
+                    && s.provider
+                        .as_ref()
+                        .is_none_or(|p| Some(p) == event.telemetry.provider.as_ref())
             }) {
-                let stamp = event.stamp();
+                let stamp = (event.stamp(), event.request_index);
                 if latest.is_none_or(|(ts, _)| stamp >= ts) {
                     latest = Some((stamp, event));
                 }
@@ -112,6 +128,9 @@ impl Monitor {
             response_model: request.and_then(|row| row.actual.clone()),
             context,
             sessions,
+            session: current
+                .filter(|s| self.requests.has_session(s.agent, &s.id))
+                .map(|s| s.id.clone()),
             agent: current.map(|s| s.agent.id()),
             model: last
                 .map(|e| e.model.clone())

@@ -187,8 +187,8 @@
     resetFilters();
     agent = source;
     exactSession = id;
-    preferredSort = "time";
-    descending = false;
+    // 悬浮球和实时视图跟随最新响应。由某条请求回看时按发生顺序定位原行。
+    descending = index == null;
     if (index != null) locate(index);
     range = "all";
     dialog.close();

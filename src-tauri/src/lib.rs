@@ -15,9 +15,17 @@ use tauri::{
     Emitter, Manager, WindowEvent,
 };
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "view", rename_all = "lowercase")]
+enum InspectTarget {
+    Live,
+    Agents,
+    Session { agent: String, session: String },
+}
+
 /// 从悬浮球、托盘和第二次启动恢复同一个桌面窗口。
 #[tauri::command]
-fn show_main_window(app: tauri::AppHandle) -> Result<(), String> {
+fn show_main_window(app: tauri::AppHandle, target: Option<InspectTarget>) -> Result<(), String> {
     let window = app.get_webview_window("main").ok_or("主窗口已关闭")?;
     window
         .show()
@@ -25,6 +33,11 @@ fn show_main_window(app: tauri::AppHandle) -> Result<(), String> {
         .and_then(|_| window.set_focus())
         .map_err(|e| format!("无法显示主窗口：{e}"))?;
     publish_visibility(&window, true);
+    if let Some(target) = target {
+        window
+            .emit_to("main", "tide-inspect", target)
+            .map_err(|e| format!("无法定位监控详情：{e}"))?;
+    }
     Ok(())
 }
 
@@ -36,7 +49,7 @@ fn publish_visibility(window: &impl Emitter<tauri::Wry>, visible: bool) {
 }
 
 fn restore(app: &tauri::AppHandle) {
-    if let Err(error) = show_main_window(app.clone()) {
+    if let Err(error) = show_main_window(app.clone(), None) {
         tracing::warn!("{error}");
     }
 }

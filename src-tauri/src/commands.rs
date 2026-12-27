@@ -97,6 +97,11 @@ pub(crate) async fn desktop_usage(
 
 /// 与主窗口共用采集器，只读取活跃日志和悬浮球所需指标。
 #[tauri::command]
-pub(crate) async fn ball_summary(state: tauri::State<'_, AppState>) -> Result<BallSummary, String> {
-    state.access(Monitor::ball_summary).await
+pub(crate) async fn ball_summary(
+    state: tauri::State<'_, AppState>,
+    incremental: Option<bool>,
+) -> Result<Option<BallSummary>, String> {
+    state
+        .access(move |m| m.ball_summary(incremental.unwrap_or_default()))
+        .await
 }
