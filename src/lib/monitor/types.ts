@@ -142,6 +142,8 @@ export type RequestRow = {
   requested: string | null;
   sent: string | null;
   actual: string | null;
+  display_model?: string | null;
+  context?: SessionSnapshot["context"];
   provider: string | null;
   effort: string | null;
   usage: Usage;

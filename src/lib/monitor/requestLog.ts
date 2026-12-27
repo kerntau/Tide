@@ -193,6 +193,19 @@ export function feeLines(row: RequestRow) {
   ].filter((line) => line.count > 0);
 }
 
+/** 明细优先显示客户端记录的型号与档位，计费和汇总仍按规范型号分组。 */
+export function displayModel(row: RequestRow) {
+  const actual = row.agent === "antigravity" ? row.actual : null;
+  return row.display_model || modelName(actual || requestModel(row));
+}
+
+/** 显示反重力记录的 API 供应商，保留原始标识用于筛选。 */
+export function providerName(id: string | null) {
+  if (id === "google-gemini") return "Google Gemini";
+  if (id === "anthropic-vertex") return "Anthropic · Vertex AI";
+  return id;
+}
+
 /** 同名模型只列一次，保留请求、转发和实际返回的差异。 */
 export function modelRoute(row: RequestRow) {
   const labels = new Map<string, string[]>();
@@ -220,6 +233,7 @@ export function requestTotals(rows: RequestRow[], splitProviders = false) {
   let ms = 0;
   let timedTokens = 0;
   let output = 0;
+  let generationSeconds = 0;
   let total = 0;
   let cost = 0;
   let priced = 0;
@@ -232,7 +246,11 @@ export function requestTotals(rows: RequestRow[], splitProviders = false) {
     if (row.duration_ms && row.usage.messages) {
       ms += row.duration_ms;
       timedTokens += tokens;
+    }
+    // 用明细已有速度还原各次生成用时，避免将等待首字的时间重复计入。
+    if (row.speed != null && row.speed > 0 && row.usage.messages) {
       output += row.usage.output;
+      generationSeconds += row.usage.output / row.speed;
     }
     if (!row.usage.messages) continue;
     billable++;
@@ -255,7 +273,7 @@ export function requestTotals(rows: RequestRow[], splitProviders = false) {
   const rest = sorted.slice(8).reduce((sum, [, value]) => sum + value, 0);
   if (rest > 0) top.push(["其他", rest]);
   const byTier = [...bands.entries()].sort(([, a], [, b]) => b.cost - a.cost);
-  return { total, cost: priced ? cost : null, priced, billable, top, byTier, speed: ms ? output * 1000 / ms : null,
+  return { total, cost: priced ? cost : null, priced, billable, top, byTier, speed: generationSeconds ? output / generationSeconds : null,
     burn: ms ? timedTokens * 60000 / ms : null };
 }
 

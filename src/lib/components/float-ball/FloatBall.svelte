@@ -8,7 +8,7 @@
   import tideIcon from "../../assets/app-icon.png";
   import Mark from "../../monitor/Mark.svelte";
   import { agentName, fmtTime, fmtCost, type RequestRow, type Currency } from "../../monitor/types.js";
-  import { formatChineseNumber, modelName, priceBand, priceRule, priceIssue } from "../../monitor/requestLog.js";
+  import { formatChineseNumber, modelName, providerName, priceBand, priceRule, priceIssue } from "../../monitor/requestLog.js";
   import type { FloatBallExpandDirection } from "../../types/index.js";
   import {
     detectScreenToPhysicalScale,
@@ -37,6 +37,9 @@
     recent_tokens: number;
     agent: string | null;
     model: string | null;
+    display_model: string | null;
+    response_model: string | null;
+    context: RequestRow["context"];
     provider: string | null;
     last_cost: number | null;
     rate: RequestRow["rate"];
@@ -47,6 +50,9 @@
     sampled_at: number;
     cache_hit_rate: number | null;
     throughput: number;
+    last_speed: number | null;
+    generating_since: number | null;
+    streaming: boolean;
     sessions: number;
     context_rate: number | null;
   };
@@ -101,9 +107,18 @@
     // 圆心仅容四位数字加单位，原始精确值可在悬停时查看。
     return amount.length > 5 ? formatChineseNumber(tokens, { decimals: 0 }) : amount;
   });
-  const speed = $derived(summary && summary.throughput >= 1000
-    ? compact.format(summary.throughput)
-    : summary?.throughput.toFixed(1) ?? "—");
+  // 反重力在响应结束时一次写入用量，等待期间不能把上轮的生成速度当作实时吞吐。
+  const usePrevious = $derived(summary?.agent === "antigravity" && summary.throughput === 0);
+  const speedValue = $derived(usePrevious ? summary?.last_speed : summary?.throughput);
+  const speedLabel = $derived(usePrevious && speedValue != null ? "上次速度" : "吞吐量");
+  const speed = $derived(speedValue == null ? "—"
+    : speedValue >= 1000 ? compact.format(speedValue) : speedValue.toFixed(1));
+  const generation = $derived.by(() => {
+    if (summary?.generating_since == null) return "";
+    const elapsed = Math.max(0, summary.sampled_at - summary.generating_since);
+    const time = elapsed < 60 ? elapsed + "s" : Math.floor(elapsed / 60) + "分" + elapsed % 60 + "秒";
+    return (summary.streaming ? "生成中 " : "等待中 ") + time;
+  });
   const source = $derived(summary?.agent ? agentName(summary.agent) : "");
   const showInput = $derived(summary?.context_rate == null && summary?.last_input != null);
   const thirdLabel = $derived(showInput ? "最近输入" : "上下文");
@@ -114,7 +129,13 @@
   const description = $derived(summary
     ? [
         source && summary.last_activity ? source + " · 最近活动 " + fmtTime(summary.last_activity) : "暂无活跃会话",
-        summary.model && [modelName(summary.model), summary.provider].filter(Boolean).join(" · "),
+        [...new Set([
+          summary.display_model || (summary.model && modelName(summary.model)),
+          summary.response_model, providerName(summary.provider),
+        ].filter(Boolean))].join(" · "),
+        generation,
+        summary.context && (summary.agent === "antigravity" ? "上次请求的上下文估计 " : "上下文 ")
+          + summary.context.used.toLocaleString("zh-CN") + " / " + summary.context.limit.toLocaleString("zh-CN") + " Token",
         summary.last_input != null && [
           summary.turn_summary ? "最近轮次" : "最近请求", priceBand(summary.rate),
           summary.last_cost != null && "约 " + fmtCost(summary.last_cost, currency),
@@ -127,7 +148,9 @@
     : sampleFailed ? "采样失败，正在重试" : "正在读取本地用量");
   const panelHint = $derived([
     description,
-    "吞吐量为所选 Agent 近 5 秒平均输出，折线显示近 20 秒的变化。",
+    usePrevious
+      ? speedValue != null ? "上次速度取当前会话最近一次已完成请求的输出速度。" : "等待反重力写入生成耗时与输出量。"
+      : "吞吐量为所选 Agent 近 5 秒平均输出，折线显示近 20 秒的变化。",
     "圆环和缓存命中率取最近活跃会话的最新请求。",
     showInput ? "会话未报告上下文上限，显示最近请求的输入量（含缓存）。" : "上下文取最近活跃会话。",
     "单击打开 Tide",
@@ -488,19 +511,24 @@
           class="panel"
           inert={!expanded || closing}
           onclick={openDashboard}
-          aria-label={source + " 打开 Tide，近 5 秒吞吐量 " + speed + " Token 每秒，缓存命中 " + percent(summary?.cache_hit_rate) + "，" + thirdLabel + " " + thirdValue}
+          aria-label={[source, "打开 Tide", speedLabel + " " + (speedValue != null ? speed + " Token 每秒" : "暂无数据"),
+            generation, "缓存命中 " + percent(summary?.cache_hit_rate), thirdLabel + " " + thirdValue].filter(Boolean).join("，")}
           title={panelHint}
         >
-          <span class="metric speed" class:missing={!summary}>
-            <span class="label"><Icon name="activity" size={12} />吞吐量</span>
-            <strong>{speed}{#if summary}<small>tok/s</small>{/if}</strong>
-            <svg class="spark" viewBox="0 0 64 12" preserveAspectRatio="none" aria-hidden="true">
-              <path d="M1 10 H63" stroke="var(--subtle)" stroke-width="1.5" stroke-linecap="round" />
-              {#if sparkline}
-                <path class="trace" d={sparkline.path} stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-                <circle cx="62" cy={sparkline.lastY} r="1.8" fill="currentColor" />
-              {/if}
-            </svg>
+          <span class="metric speed" class:missing={speedValue == null}>
+            <span class="label"><Icon name="activity" size={12} />{speedLabel}</span>
+            <strong>{speed}{#if speedValue != null}<small>tok/s</small>{/if}</strong>
+            {#if generation}
+              <small>{generation}</small>
+            {:else}
+              <svg class="spark" viewBox="0 0 64 12" preserveAspectRatio="none" aria-hidden="true">
+                <path d="M1 10 H63" stroke="var(--subtle)" stroke-width="1.5" stroke-linecap="round" />
+                {#if sparkline}
+                  <path class="trace" d={sparkline.path} stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                  <circle cx="62" cy={sparkline.lastY} r="1.8" fill="currentColor" />
+                {/if}
+              </svg>
+            {/if}
           </span>
           <span class="metric hit" class:missing={summary?.cache_hit_rate == null}>
             <span class="label"><Icon name="models" size={12} />缓存命中</span>
@@ -945,7 +973,6 @@
     transition: opacity 120ms ease, transform 140ms var(--ease);
   }
   .source {
-    --accent: var(--text);
     display: grid;
     justify-items: center;
     gap: 2px;
@@ -953,7 +980,7 @@
     font-size: 10px;
     font-weight: 550;
   }
-  .source :global(.mark) { zoom: .62; filter: grayscale(1); opacity: .88; }
+  .source :global(.mark) { zoom: .65; }
   .source:not(:has(> span:not(.mark)))::after {
     content: "";
     position: absolute;

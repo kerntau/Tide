@@ -41,6 +41,10 @@ pub struct Request {
     pub requested: Option<String>,
     pub sent: Option<String>,
     pub actual: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<super::ContextUsage>,
     pub provider: Option<String>,
     pub effort: Option<String>,
     pub usage: Usage,
@@ -128,6 +132,8 @@ impl Request {
             requested,
             sent: meta.sent.clone(),
             actual: meta.actual.clone(),
+            display_model: e.telemetry.display_model.clone(),
+            context: e.telemetry.context,
             provider: e.telemetry.provider.clone(),
             effort: meta.effort.clone(),
             usage: e.usage.clone(),
@@ -353,6 +359,11 @@ impl History {
         }
     }
 
+    /// 只查悬浮球当前会话的一条请求，避免每次采样重建索引。
+    pub(super) fn for_event(&self, event: &super::RecentEvent) -> Option<&Request> {
+        self.rows.get(*self.keys.get(&(event.agent, event.key?))?)
+    }
+
     pub fn by_key(
         &self,
         events: &std::collections::VecDeque<crate::monitor::RecentEvent>,
@@ -361,7 +372,7 @@ impl History {
             .iter()
             .filter_map(|event| {
                 let key = (event.agent, event.key?);
-                Some((key, &self.rows[*self.keys.get(&key)?]))
+                Some((key, self.for_event(event)?))
             })
             .collect()
     }

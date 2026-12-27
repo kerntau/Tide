@@ -74,7 +74,7 @@
   }
 </script>
 
-<section class="panel heatmap" aria-label="用量热力图">
+<section class="panel heatmap" data-agent={selected} aria-label="用量热力图">
   <div class="panel-head">
     <h2>用量热力图</h2>
     <div class="filters">
@@ -105,7 +105,7 @@
       <div class="viewport">
         <div class="grid" style:--weeks={calendar.weeks}>
           {#each calendar.months as month}
-            <span class="month" style:grid-column={month.week + 1} style:grid-row="1">{month.label}</span>
+            <span class="month" style:grid-column={month.week + 1 + " / span 2"} style:grid-row="1">{month.label}</span>
           {/each}
           {#each weekdays as weekday, i}
             <span class="weekday" style:grid-row={i + 2}>{weekday}</span>
@@ -135,6 +135,7 @@
 </section>
 
 <style>
+  .heatmap { --accent: var(--agent-color, var(--tide)) }
   .heatmap { font-size: 13px; color: var(--secondary) }
   .panel-head { color: var(--ink); padding-bottom: 6px }
   .session-link { margin-left: 8px }

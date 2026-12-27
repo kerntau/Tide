@@ -4,6 +4,8 @@
 //!
 //! 只读打开（WAL 模式下不能用 `immutable=1`，否则会漏掉最新数据），不读取任何正文/提示词列。
 
+mod generation;
+
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
@@ -12,7 +14,7 @@ use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 
 use crate::monitor::parsers::{basename, hash_id, AgentKind, Event};
-use crate::monitor::Usage;
+use crate::monitor::{requests::Metadata, Activity, Usage};
 
 /// 会话活跃信息（SQLite 里的 updated_at），用于 60 秒活跃会话与趋势。
 pub struct SessionTouch {
@@ -282,11 +284,21 @@ pub fn pi_desktop(path: &Path, now: i64) -> Result<(Vec<Event>, Vec<SessionTouch
 pub struct AntigravityState {
     /// 下一条要读取的 step idx（`steps.idx >= next_step_idx`）。
     next_step_idx: i64,
+    pub(super) pending: Option<PendingGeneration>,
+    pub(super) last_active: i64,
     meta_loaded: bool,
     project: Option<String>,
     created_at: Option<i64>,
     /// 上次读取时的 (db, db-wal) 修改时间与大小；未变化时跳过打开数据库。
     fingerprint: Option<DbFingerprint>,
+}
+
+/// 当前轮次尚未落盘用量，不能将正在生成的文本计入账本。
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PendingGeneration {
+    pub started_ms: i64,
+    pub model: Option<&'static str>,
+    pub streaming: bool,
 }
 
 /// SQLite 主文件与 `-wal` 的修改时间、大小与文件头标识；用于跳过未变化的数据源。
@@ -434,9 +446,21 @@ fn proto_timestamp(blob: &[u8]) -> Option<i64> {
     (seconds > 0).then_some(seconds)
 }
 
+fn step_time_ms(fields: &[(u32, ProtoValue<'_>)], tag: u32) -> Option<i64> {
+    let time = parse_proto(proto_bytes(fields, tag)?);
+    let seconds = i64::try_from(proto_varint(&time, 1)?).ok()?;
+    let nanos = proto_varint(&time, 2).unwrap_or(0);
+    if seconds <= 0 || nanos >= 1_000_000_000 {
+        return None;
+    }
+    seconds
+        .checked_mul(1000)?
+        .checked_add((nanos / 1_000_000) as i64)
+}
+
 /// Antigravity 的模型枚举（`1000 + N` ↔ `MODEL_PLACEHOLDER_M<N>`）到会话日志里
 /// 使用的模型名。取值来自本机扩展数据库与 transcript 的对应关系；未知枚举再回退到
-/// `gen_metadata` 里的 responseModel / model_enum。
+/// `gen_metadata` 里的实际返回型号。
 fn antigravity_model_by_enum(enum_id: u64) -> Option<&'static str> {
     Some(match enum_id {
         1401 => "claude-opus-5-5-medium",
@@ -451,44 +475,6 @@ fn antigravity_model_by_enum(enum_id: u64) -> Option<&'static str> {
         1535 => "gemini-4-neon-xhigh",
         _ => return None,
     })
-}
-
-fn antigravity_model_name(conn: &Connection, enum_id: u64, gen_idx: i64) -> String {
-    if let Some(name) = antigravity_model_by_enum(enum_id) {
-        return name.to_string();
-    }
-    // 未知枚举：只读对应 gen_metadata 行（跳过 1MB 以上的正文大 blob）。
-    if let Ok(blob) = conn.query_row(
-        "SELECT data FROM gen_metadata WHERE idx = ?1 AND length(data) < 1000000",
-        [gen_idx],
-        |row| row.get::<_, Vec<u8>>(0),
-    ) {
-        let fields = parse_proto(&blob);
-        if let Some(chat) = proto_bytes(&fields, 1) {
-            let chat = parse_proto(chat);
-            if let Some(name) = proto_str(&chat, 19) {
-                return name;
-            }
-            for (field, value) in &chat {
-                if *field != 20 {
-                    continue;
-                }
-                if let ProtoValue::Bytes(entry) = value {
-                    let entry = parse_proto(entry);
-                    if proto_str(&entry, 1).as_deref() == Some("model_enum") {
-                        if let Some(name) = proto_str(&entry, 2) {
-                            return name;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if enum_id >= 1000 {
-        format!("antigravity-model-{}", enum_id - 1000)
-    } else {
-        "unknown".to_string()
-    }
 }
 
 /// `trajectory_metadata_blob.#1.#1` 的 workspace URI → 项目名。
@@ -508,6 +494,7 @@ struct AntigravityUsage {
     cache_read: u64,
     reasoning: u64,
     response_id: String,
+    provider: Option<&'static str>,
 }
 
 /// 解析 `usage` 消息：`#1` 模型枚举、`#2` 输入、`#3` 总输出（= #9 思考 + #10 回复）、
@@ -547,6 +534,11 @@ fn antigravity_usage(blob: &[u8]) -> Option<AntigravityUsage> {
         // 与 Claude / Codex 口径一致：reasoning 是 output 的拆分，不额外相加。
         reasoning: thinking.min(output),
         response_id,
+        provider: match proto_varint(&fields, 6) {
+            Some(24) => Some("google-gemini"),
+            Some(26) => Some("anthropic-vertex"),
+            _ => None,
+        },
     })
 }
 
@@ -559,9 +551,13 @@ fn antigravity_step_event(
     fallback_ts: i64,
 ) -> Option<Event> {
     let fields = parse_proto(metadata);
-    let ts = proto_bytes(&fields, 1)
-        .and_then(proto_timestamp)
-        .unwrap_or(fallback_ts);
+    // 用量在生成完成时落盘。创建时间只用于请求明细，不能让长请求错过实时采样。
+    let start = step_time_ms(&fields, 1);
+    let end = [7, 8]
+        .into_iter()
+        .filter_map(|key| step_time_ms(&fields, key))
+        .find(|end| start.is_none_or(|start| *end >= start));
+    let ts = end.or(start).map(|ms| ms / 1000).unwrap_or(fallback_ts);
     let usage = antigravity_usage(proto_bytes(&fields, 9)?)?;
     if usage.input == 0
         && usage.output == 0
@@ -572,17 +568,42 @@ fn antigravity_step_event(
         return None;
     }
     let model_enum = proto_varint(&fields, 11).unwrap_or(usage.model_enum);
+    // 第一条生成记录索引为零，protobuf 会省略默认值。步骤序号不能替代这个零。
     let gen_idx = proto_bytes(&fields, 20)
-        .map(parse_proto)
-        .and_then(|gen| proto_varint(&gen, 3))
+        .map(|source| proto_varint(&parse_proto(source), 3).unwrap_or(0))
         .and_then(|v| i64::try_from(v).ok())
         .unwrap_or(idx);
-    let model = antigravity_model_name(conn, model_enum, gen_idx);
-    let response_id = proto_str(&fields, 35).unwrap_or(usage.response_id);
+    let gen = generation::read(conn, gen_idx, &usage.response_id).unwrap_or_default();
+    let sent = antigravity_model_by_enum(model_enum).map(str::to_owned);
+    let model = sent
+        .clone()
+        .or_else(|| gen.actual.clone())
+        .unwrap_or_else(|| {
+            if model_enum >= 1000 {
+                format!("antigravity-model-{}", model_enum - 1000)
+            } else {
+                "unknown".to_owned()
+            }
+        });
+    let latency_ms = start
+        .zip(end)
+        .and_then(|(a, b)| (b > a).then_some((b - a) as u64))
+        .or_else(|| gen.first_ms?.checked_add(gen.stream_ms?));
+    let first = step_time_ms(&fields, 6)
+        .filter(|time| start.is_some_and(|a| a <= *time) && end.is_some_and(|b| *time <= b));
+    let requested = proto_bytes(&fields, 13)
+        .and_then(|entry| proto_varint(&parse_proto(entry), 1))
+        .and_then(antigravity_model_by_enum)
+        .map(str::to_owned)
+        .or_else(|| sent.clone());
+    // 分支会话会完整复制之前的步骤和响应。跨库按响应和创建时间去重，缺失标识时只在本库去重。
+    let response_id = proto_str(&fields, 35)
+        .filter(|id| !id.is_empty())
+        .unwrap_or(usage.response_id);
     let key = if response_id.is_empty() {
         format!("antigravity:{session_id}:step:{idx}")
     } else {
-        format!("antigravity:{session_id}:{response_id}")
+        format!("antigravity:response:{}:{response_id}", start.unwrap_or(0))
     };
     Some(Event {
         ts,
@@ -599,17 +620,31 @@ fn antigravity_step_event(
             messages: 1,
             cost: None,
         },
-        telemetry: Default::default(),
+        telemetry: crate::monitor::parsers::Telemetry {
+            request: Metadata {
+                requested,
+                sent,
+                actual: gen.actual,
+                start,
+                end,
+                first,
+                ..Default::default()
+            },
+            display_model: gen.display,
+            context: gen.context,
+            provider: usage.provider.map(str::to_owned),
+            first_token_ms: gen.first_ms,
+            ..Default::default()
+        },
         error: false,
-        latency_ms: None,
+        latency_ms,
         key: Some(hash_id(&key)),
     })
 }
 
 /// Antigravity 扩展 / CLI 的会话数据库：`~/.gemini/antigravity{,-cli}/conversations/<uuid>.db`。
 ///
-/// 只读 `steps`（`step_type = 15` 的模型轮次元数据）与 `trajectory_metadata_blob`
-/// （工作区与创建时间）；usage 比 transcript 完整（含子代理轨迹，且每轮都带时间戳）。
+/// 读取模型步骤、对应生成记录和工作区元数据。对同一会话只统计数据库，不重复叠加文本日志。
 pub fn antigravity_db(
     path: &Path,
     state: &mut AntigravityState,
@@ -620,14 +655,12 @@ pub fn antigravity_db(
         return Ok((Vec::new(), Vec::new()));
     }
     let conn = open(path)?;
-    state.fingerprint = Some(fingerprint);
     let session_id = path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("antigravity")
         .to_string();
     if !state.meta_loaded {
-        state.meta_loaded = true;
         let blob = conn
             .query_row(
                 "SELECT data FROM trajectory_metadata_blob WHERE id = 'main'",
@@ -646,6 +679,7 @@ pub fn antigravity_db(
             let fields = parse_proto(&blob);
             state.created_at = proto_bytes(&fields, 2).and_then(proto_timestamp);
             state.project = antigravity_workspace(&blob);
+            state.meta_loaded = true;
         }
     }
     let fallback_ts = state
@@ -660,8 +694,7 @@ pub fn antigravity_db(
             [],
             |row| row.get(0),
         )
-        .ok()
-        .flatten();
+        .map_err(|e| format!("读取 Antigravity 最新步骤失败：{e}"))?;
     if let Some(max_idx) = max_idx {
         if max_idx + 1 < state.next_step_idx {
             state.next_step_idx = 0;
@@ -671,6 +704,7 @@ pub fn antigravity_db(
 
     let mut events = Vec::new();
     let mut next_idx = state.next_step_idx;
+    let mut pending = None;
     {
         let mut stmt = conn
             .prepare(
@@ -687,8 +721,9 @@ pub fn antigravity_db(
                 ))
             })
             .map_err(|e| format!("读取 Antigravity 步骤表失败：{e}"))?;
-        for row in rows.flatten() {
-            let (idx, status, metadata) = row;
+        for row in rows {
+            let (idx, status, metadata) =
+                row.map_err(|e| format!("读取 Antigravity 步骤失败：{e}"))?;
             let parsed = metadata.as_deref().and_then(|blob| {
                 antigravity_step_event(
                     blob,
@@ -699,30 +734,55 @@ pub fn antigravity_db(
                     fallback_ts,
                 )
             });
-            if let Some(event) = parsed {
+            if let Some(mut event) = parsed {
+                event.telemetry.activity = match status {
+                    6 | 12 => Activity::Interrupted,
+                    7 => Activity::Error,
+                    _ => Activity::Completed,
+                };
+                event.error = status == 7;
                 events.push(event);
-                next_idx = next_idx.max(idx + 1);
-            } else if matches!(status, 3 | 5 | 6 | 7) {
-                // 已结束但没有 usage 的轮次（失败 / 取消）直接跳过。
-                next_idx = next_idx.max(idx + 1);
-            } else {
-                // 仍在进行中：保留游标，等 metadata 落盘后重读。
+            } else if Some(idx) == max_idx && !matches!(status, 3..=7 | 12) {
+                // 只为末尾未结算步骤保留游标。断掉的旧轮次不能卡住后续所有请求。
+                if let Some(blob) = metadata {
+                    let meta = parse_proto(&blob);
+                    pending = step_time_ms(&meta, 1).map(|started_ms| PendingGeneration {
+                        started_ms,
+                        streaming: step_time_ms(&meta, 6).is_some(),
+                        model: proto_varint(&meta, 11).and_then(antigravity_model_by_enum),
+                    });
+                }
                 break;
             }
+            next_idx = idx.saturating_add(1);
         }
     }
     state.next_step_idx = next_idx;
-
     let mut touches = Vec::new();
-    if let Some(ts) = crate::monitor::files::mtime_secs(path) {
-        if ts >= now - 60 {
-            touches.push(SessionTouch {
-                session_id,
-                project: state.project.clone(),
-                ts,
-            });
-        }
+    let changed = [fingerprint.main.as_ref(), fingerprint.wal.as_ref()]
+        .into_iter()
+        .flatten()
+        .filter(|s| s.len > 0)
+        .filter_map(|stamp| stamp.modified.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_secs() as i64)
+        .max()
+        .unwrap_or(0)
+        .min(now);
+    // 流式阶段经常只有 WAL 在写，主库可能几分钟都不变。普通检查点不唤醒旧会话。
+    if (pending.is_some() || state.pending.is_some()) && changed >= now - super::ACTIVE_SECS {
+        state.last_active = changed;
+        touches.push(SessionTouch {
+            session_id,
+            project: state.project.clone(),
+            ts: changed,
+        });
     }
+    if let Some(last) = events.last() {
+        state.last_active = state.last_active.max(last.ts);
+    }
+    state.pending = pending;
+    // 查询失败时不能提前保存指纹，否则即便锁已释放也不会重试。
+    state.fingerprint = Some(fingerprint);
     Ok((events, touches))
 }
 
@@ -870,6 +930,108 @@ mod tests {
         pb_bytes(&mut out, 20, &gen);
         pb_bytes(&mut out, 35, resp_id.as_bytes());
         out
+    }
+
+    #[test]
+    fn antigravity_tracks_long_generation_and_counts_output_on_completion() {
+        use crate::monitor::{Monitor, Roots};
+        let dir = tempfile::tempdir().unwrap();
+        let conn = Connection::open(dir.path().join("session.db")).unwrap();
+        conn.execute_batch(
+            "PRAGMA journal_mode=WAL;
+             CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB);
+             CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);",
+        ).unwrap();
+        let now = crate::monitor::now_secs();
+        let mut context = Vec::new();
+        pb_uint(&mut context, 1, 115539);
+        pb_uint(&mut context, 4, 512000);
+        let mut info = Vec::new();
+        pb_bytes(&mut info, 10, &context);
+        let mut chat = Vec::new();
+        pb_bytes(&mut chat, 1, &vec![0; 1_020_000]);
+        pb_bytes(&mut chat, 9, &info);
+        pb_bytes(&mut chat, 11, &pb_timestamp(14));
+        pb_bytes(&mut chat, 12, &pb_timestamp(3));
+        pb_bytes(&mut chat, 19, b"gemini-4-neon-h");
+        pb_bytes(&mut chat, 21, b"Gemini Neon (Medium)");
+        let mut gen = Vec::new();
+        pb_bytes(&mut gen, 1, &chat);
+        conn.execute("INSERT INTO gen_metadata VALUES (0, ?1)", [gen])
+            .unwrap();
+
+        let mut usage = ag_usage(1533, 115369, 483, 296, 187, "first");
+        pb_uint(&mut usage, 6, 24);
+        let mut completed = Vec::new();
+        pb_bytes(&mut completed, 1, &pb_timestamp(now - 85));
+        pb_bytes(&mut completed, 7, &pb_timestamp(now - 68));
+        pb_bytes(&mut completed, 9, &usage);
+        pb_bytes(&mut completed, 20, &[]); // 生成记录索引 0 被省略。
+        let mut pending = Vec::new();
+        pb_bytes(&mut pending, 1, &pb_timestamp(now - 67));
+        pb_bytes(&mut pending, 6, &pb_timestamp(now - 50));
+        pb_uint(&mut pending, 11, 1533);
+        conn.execute(
+            "INSERT INTO steps VALUES (86,15,3,?1),(88,15,8,?2)",
+            [&completed, &pending],
+        )
+        .unwrap();
+
+        let mut roots = Roots::default();
+        roots.push_sqlite(AgentKind::Antigravity, dir.path());
+        let mut monitor = Monitor::with_roots(roots);
+        let sample = monitor.snapshot_at(now).unwrap();
+        assert_eq!(sample.history_count, 1);
+        let row = &sample.requests[0];
+        assert_eq!(row.actual.as_deref(), Some("gemini-4-neon-h"));
+        assert_eq!(row.display_model.as_deref(), Some("Gemini Neon (Medium)"));
+        assert_eq!(row.model, "gemini-4-neon");
+        assert_eq!(row.provider.as_deref(), Some("google-gemini"));
+        assert_eq!(
+            (row.first_ms, row.duration_ms, row.speed),
+            (Some(14000), Some(17000), Some(161.0))
+        );
+        let ball = monitor.ball_at(now);
+        assert_eq!(ball.generating_since, Some(now - 67));
+        assert_eq!(ball.context_rate, Some(115539.0 / 512000.0));
+        assert_eq!(ball.last_speed, Some(161.0));
+        assert_eq!(ball.recent_tokens, 0);
+
+        pb_bytes(&mut pending, 7, &pb_timestamp(now));
+        pb_bytes(
+            &mut pending,
+            9,
+            &ag_usage(1533, 500, 150, 10, 140, "second"),
+        );
+        conn.execute(
+            "UPDATE steps SET status=3,metadata=?1 WHERE idx=88",
+            [pending],
+        )
+        .unwrap();
+        monitor.poll_live().unwrap();
+        let ball = monitor.ball_at(now);
+        assert_eq!(ball.generating_since, None);
+        assert_eq!((ball.throughput, ball.recent_tokens), (30.0, 670));
+
+        // 分支库里同一次响应不重复入账，新请求即使用量相同也必须保留。
+        let branch = Connection::open(dir.path().join("branch.db")).unwrap();
+        branch.execute_batch(
+            "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB);",
+        ).unwrap();
+        let other = ag_step(
+            now,
+            &ag_usage(1533, 500, 150, 10, 140, "third"),
+            1533,
+            0,
+            "third",
+        );
+        branch
+            .execute(
+                "INSERT INTO steps VALUES (0,15,3,?1),(1,15,3,?2)",
+                [&completed, &other],
+            )
+            .unwrap();
+        assert_eq!(monitor.snapshot_at(now).unwrap().history_count, 3);
     }
 
     #[test]

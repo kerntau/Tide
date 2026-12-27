@@ -10,6 +10,12 @@ pub(crate) struct BallSummary {
     pub(super) recent_tokens: u64,
     pub(super) cache_hit_rate: Option<f64>,
     pub(super) throughput: f64,
+    pub(super) last_speed: Option<f64>,
+    pub(super) generating_since: Option<i64>,
+    streaming: bool,
+    display_model: Option<String>,
+    response_model: Option<String>,
+    context: Option<super::ContextUsage>,
     sessions: usize,
     pub(super) agent: Option<&'static str>,
     pub(super) model: Option<String>,
@@ -45,11 +51,19 @@ impl Monitor {
             .values()
             .filter(|s| s.last_activity >= now - ACTIVE_SECS && visible(s.agent))
             .inspect(|_| sessions += 1)
-            .max_by_key(|s| (s.last_event_ms, s.last_activity, std::cmp::Reverse(&s.id)));
-        let context_rate = current
+            .max_by_key(|s| {
+                let time = if s.pending.is_some() {
+                    s.last_event_ms.max(s.last_activity.saturating_mul(1000))
+                } else {
+                    s.last_event_ms
+                };
+                (time, s.last_activity, std::cmp::Reverse(&s.id))
+            });
+        let pending = current.and_then(|s| s.pending);
+        let context = current
             .and_then(|s| self.session_context(s))
-            .filter(|c| c.limit > 0)
-            .map(|c| c.used as f64 / c.limit as f64);
+            .filter(|c| c.limit > 0);
+        let context_rate = context.map(|c| c.used as f64 / c.limit as f64);
 
         let mut recent_tokens = 0;
         let mut output = 0;
@@ -57,7 +71,7 @@ impl Monitor {
         // 归档和实时事件可能交错到达，不能在碰到第一条旧数据时停止。
         for event in &self.recent {
             if event.ts > now
-                || event.ts <= now - ACTIVE_SECS
+                || (event.ts <= now - ACTIVE_SECS && pending.is_none())
                 || event.usage.messages == 0
                 || !visible(event.agent)
             {
@@ -67,7 +81,12 @@ impl Monitor {
                 recent_tokens += event.usage.total_tokens();
                 output += event.usage.output;
             }
-            if current.is_some_and(|s| s.agent == event.agent && s.id == event.session) {
+            // 长生成只沿用同会话、同模型上一次已结算的数据，不能把旧输出算进 5 秒吞吐量。
+            if current.is_some_and(|s| {
+                s.agent == event.agent
+                    && s.id == event.session
+                    && (pending.is_none() || s.model.as_ref() == Some(&event.model))
+            }) {
                 let stamp = event
                     .telemetry
                     .request
@@ -81,10 +100,17 @@ impl Monitor {
         }
         let last = latest.map(|(_, event)| event);
         let usage = last.map(|event| &event.usage);
+        let request = last.and_then(|event| self.requests.for_event(event));
         BallSummary {
             today_tokens,
             recent_tokens,
             throughput: output as f64 / SPEED_SECS as f64,
+            last_speed: request.and_then(|row| row.speed),
+            generating_since: pending.map(|p| p.started_ms / 1000),
+            streaming: pending.is_some_and(|p| p.streaming),
+            display_model: request.and_then(|row| row.display_model.clone()),
+            response_model: request.and_then(|row| row.actual.clone()),
+            context,
             sessions,
             agent: current.map(|s| s.agent.id()),
             model: last

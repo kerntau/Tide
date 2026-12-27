@@ -43,8 +43,6 @@ Claude Desktop 有时只保存整轮汇总。若无法从整轮合计确定每�
 | `cargo test --manifest-path src-tauri/Cargo.toml --lib` | 运行后端测试 |
 | `npm run build:installers -- --platform current` | 在当前平台构建安装包，输出到 `outputs/` |
 
-Windows 使用 PowerShell 运行后端测试前，先执行 `$env:TM_EMBED_TEST_MANIFEST="1"`。打包时使用独立终端，避免把测试清单带入正式程序。
-
 ## 许可
 
 基于 [Michael-OvO/TokenMonitor](https://github.com/Michael-OvO/TokenMonitor) v0.26.0 二次开发，沿用 [GPL-3.0](LICENSE)。适配的开源代码与图标来源见[第三方声明](THIRD_PARTY_NOTICES.md)。

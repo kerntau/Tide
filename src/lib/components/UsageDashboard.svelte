@@ -1,7 +1,7 @@
 <script lang="ts">
   import { activeOffset, activePeriod, activeProvider, chartSegmentMode } from "../stores/usage.js";
   import { invoke } from "@tauri-apps/api/core";
-  import { onDestroy, untrack, type Snippet } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { tr } from "../i18n/index.js";
   import { fmtInt } from "../monitor/types";
   import type { Snapshot, Currency } from "../monitor/types";
@@ -13,13 +13,11 @@
   import MetricsRow from "./MetricsRow.svelte";
   import TimeTabs from "./TimeTabs.svelte";
 
-  let { snapshot, currency, custom, optionCount, filters, splitProviders, openSession, onReady }: {
+  let { snapshot, currency, custom, splitProviders, openSession, onReady }: {
     snapshot: Snapshot;
     currency: Currency;
     splitProviders: boolean;
     custom: boolean;
-    optionCount: number;
-    filters?: Snippet;
     openSession: (id: string, agent: string) => void;
     onReady?: () => void;
   } = $props();
@@ -126,21 +124,18 @@
 {/snippet}
 
 <section class="usage-dashboard" data-provider={brand} aria-label="用量看板">
-  <div class="filters" class:single={optionCount === 1} class:few={optionCount <= 4}>
-    {@render filters?.()}
-    <div class="period" aria-busy={loading}>
-      <TimeTabs active={$activePeriod} onChange={changePeriod} />
-      {#if $activePeriod !== "5h" && data}
-        <DateNav
-          periodLabel={formatPeriodLabel(data, $tr)}
-          hasEarlierData={data.has_earlier_data}
-          isAtPresent={$activeOffset === 0}
-          onBack={() => $activeOffset--}
-          onForward={() => $activeOffset++}
-          onReset={() => { $activeOffset = 0; }}
-        />
-      {/if}
-    </div>
+  <div class="period" aria-busy={loading}>
+    <TimeTabs active={$activePeriod} onChange={changePeriod} />
+    {#if $activePeriod !== "5h" && data}
+      <DateNav
+        periodLabel={formatPeriodLabel(data, $tr)}
+        hasEarlierData={data.has_earlier_data}
+        isAtPresent={$activeOffset === 0}
+        onBack={() => $activeOffset--}
+        onForward={() => $activeOffset++}
+        onReset={() => { $activeOffset = 0; }}
+      />
+    {/if}
   </div>
 
   {#if error}
@@ -214,15 +209,7 @@
     outline: var(--focus-ring);
     outline-offset: -2px;
   }
-  .filters {
-    display: flex;
-    gap: var(--dashboard-gap);
-    flex-direction: column;
-  }
-  .filters.single { flex-direction: row; }
-  .filters.single :global(.tog-wrap) { flex: none; }
-  .filters.single :global(.tog-wrap .tabbar button.on) { background: transparent; }
-  .period { flex: 1; min-height: 32px; }
+  .period { min-height: 32px; }
   .period :global(.tabs) {
     --tabbar-track: color-mix(in srgb, var(--tide-muted) 11%, transparent);
     --tabbar-thumb: var(--surface);
@@ -234,10 +221,6 @@
   .period :global(.tabs > button) { padding-block: 7px; }
   .period :global(.tabs > button.on) { color: var(--tide); }
   .plot :global(.desktop .ch-t) { font-size: 13px; font-weight: 600; }
-  @container (min-width: 1320px) {
-    .filters.few { flex-direction: row; }
-    .filters.few :global(.tog-wrap) { flex: none; }
-  }
   .period, .error {
     display: flex;
     align-items: center;

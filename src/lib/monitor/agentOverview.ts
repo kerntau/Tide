@@ -1,4 +1,4 @@
-import type { AgentSnapshot, SessionSnapshot, Snapshot, UsageSample } from "./types";
+import type { AgentSnapshot, SessionSnapshot, Snapshot, TrendBucket, UsageSample } from "./types";
 
 /** 保留当前活跃或待处理的会话，运行中但无活动的进程作为空闲项。 */
 export function liveAgents(agents: AgentSnapshot[], snapshot: Snapshot) {
@@ -38,4 +38,27 @@ export function liveSeries(samples: UsageSample[], now: number, minutes: number)
     end: bucket.end, step, speed: bucket.output / step,
     hit: bucket.input ? bucket.read / bucket.input : null,
   }));
+}
+
+/** 按分钟对齐各 Agent 的输出。只在分项和总数相符时分色，避免把缺失的用量归给其他 Agent。 */
+export function throughputStacks(buckets: TrendBucket[], agents: Pick<AgentSnapshot, "id" | "trend">[]) {
+  type Segment = { id: string; speed: number; offset: number };
+  const minutes = new Map<number, { output: number; parts: Segment[] }>();
+  for (const { id, trend } of [...agents].sort((a, b) => a.id.localeCompare(b.id))) {
+    for (const { minute, output_tokens: output } of trend ?? []) {
+      if (!output) continue;
+      const group = minutes.get(minute) ?? { output: 0, parts: [] };
+      group.parts.push({ id, speed: output / 60, offset: group.output / 60 });
+      group.output += output;
+      minutes.set(minute, group);
+    }
+  }
+  const sources = new Set<string>();
+  const series = buckets.map((bucket) => {
+    const group = minutes.get(bucket.minute);
+    if (!group || group.output !== bucket.output_tokens) return [];
+    for (const part of group.parts) sources.add(part.id);
+    return group.parts;
+  });
+  return { series, sources: [...sources].sort() };
 }

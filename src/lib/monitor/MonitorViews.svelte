@@ -1,6 +1,7 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import "./monitor.css";
+  import { modelColor } from "../utils/format";
   import RequestLog from "./RequestLog.svelte";
   import AgentOverview from "./AgentOverview.svelte";
   import LiveMonitor from "./LiveMonitor.svelte";
@@ -141,7 +142,7 @@
     </section>
 
     <LiveMonitor {snapshot} {agents} {currency} {openSession} bind:selected={liveAgent} />
-    <Trend agent={liveAgent} buckets={liveAgent ? agents.find((a) => a.id === liveAgent)?.trend ?? [] : snapshot.trend} />
+    <Trend {agents} agent={liveAgent} buckets={liveAgent ? agents.find((a) => a.id === liveAgent)?.trend ?? [] : snapshot.trend} />
   {:else if page === 'history'}
     <Heatmap {snapshot} {agents} bind:selected bind:period {openHistory} />
     <section class="panel history-models">
@@ -188,7 +189,7 @@
                         <div class="row-sub" title="本机其他同名请求的返回型号，仅供参考，未计入费用">参考 · {modelName(snapshot.model_hints[m.model])}</div>
                       {/if}
                       {#if m.provider}<div class="row-sub" title={m.provider}>{m.provider}</div>{/if}
-                      <span class="bar"><i style:width={share + "%"}></i></span>
+                      <span class="bar"><i style:background={modelColor(m.model)} style:width={share + "%"}></i></span>
                     </div>
                   </td>
                   {#if !selected && agents.length > 1}

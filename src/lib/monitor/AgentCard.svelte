@@ -3,7 +3,7 @@
   import Icon from "./Icon.svelte";
   import LiveTrends from "./LiveTrends.svelte";
   import type { LiveAgent } from "./agentOverview";
-  import { hitRatio, hitRate, modelName, requestModel, priceBand, formatChineseNumber } from "./requestLog";
+  import { hitRatio, hitRate, modelName, displayModel, requestModel, priceBand, formatChineseNumber } from "./requestLog";
   import {
     activityLabels, fmtAgo, fmtCost, fmtDuration, fmtInt, fmtLatency, fmtMemory, fmtPercent,
     totalTokens, type Currency, type Snapshot,
@@ -33,7 +33,7 @@
   let sessions = $derived(idle ? recent : current);
   let context = $derived(last?.context);
   let ratio = $derived(context ? context.used / context.limit : 0);
-  let model = $derived((request && requestModel(request)) || last?.model || primary?.model);
+  let model = $derived(request && requestModel(request) ? displayModel(request) : last?.model || primary?.model);
   let cacheWindow = $state<"last" | "minute">("last");
   let cache = $derived(cacheWindow === "last" ? request?.usage : agent.minute);
   let hit = $derived(cache ? hitRatio(cache) : null);
@@ -47,7 +47,7 @@
   let lastLabel = $derived(request?.turn_summary ? "最近轮次" : "最近请求");
 </script>
 
-<article class="panel" class:fullWidth data-provider={agent.id.startsWith("claude-") ? "claude" : agent.id} aria-label={agent.name + ' 实时指标'}>
+<article class="panel" class:fullWidth data-agent={agent.id} aria-label={agent.name + ' 实时指标'}>
   <header>
     <Mark id={agent.id} name={agent.name} />
     <div class="grow">
@@ -103,7 +103,7 @@
           <span><i class="write"></i>缓存写入 <b>{cache?.messages ? fmtInt(cache.cache_write) : '—'}</b></span>
         </div>
         <div class="label context">
-          <h4>上下文占用</h4>
+          <h4>{agent.id === "antigravity" && context ? "上下文估计" : "上下文占用"}</h4>
           <span>{#if context}{fmtInt(context.used)} / {fmtInt(context.limit)} Token{:else}会话未提供窗口用量{/if}</span>
         </div>
         {#if context}
@@ -140,7 +140,7 @@
             <tr>
               <td title={row.id}><b>{row.project || row.id.slice(0, 8)}</b>{#if row.project}<small>{row.id.slice(0, 8)}</small>{/if}</td>
               <td>{activityLabels[row.activity]}</td>
-              <td title={row.model ?? ''}>{modelName(row.model)}</td>
+              <td title={row.last_request?.actual ?? row.model ?? ""}>{row.last_request ? displayModel(row.last_request) : modelName(row.model)}</td>
               <td class="num">{row.throughput.toFixed(1)} tok/s</td>
               <td class="num" title={'近 60 秒读取 ' + fmtInt(row.minute.cache_read) + ' · 写入 ' + fmtInt(row.minute.cache_write)}>{hitRate(row.minute)}</td>
               <td class="num">{fmtInt(totalTokens(row.minute))}</td>
@@ -155,7 +155,7 @@
 </article>
 
 <style>
-  article { display: flex; flex-direction: column; container-type: inline-size; --pad: clamp(11px, 1.2cqw, 16px); font-size: 13px }
+  article { --accent: var(--agent-color, var(--tide)); display: flex; flex-direction: column; container-type: inline-size; --pad: clamp(11px, 1.2cqw, 16px); font-size: 13px }
   article.fullWidth { grid-column: 1 / -1 }
   header, footer, .identity, .action, .label, .gauge, .track, .breakdown, .breakdown span { display: flex; align-items: center }
   header { gap: 9px; padding: 9px var(--pad); position: relative }

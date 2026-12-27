@@ -3,6 +3,8 @@ pub mod models;
 pub mod monitor;
 pub mod paths;
 pub mod stats;
+#[cfg(windows)]
+mod taskbar;
 pub mod usage;
 
 use commands::{float_ball, AppState};
@@ -114,6 +116,11 @@ pub fn run() {
     if std::env::var_os("GDK_BACKEND").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_some() {
         std::env::set_var("GDK_BACKEND", "x11");
     }
+    let context = tauri::generate_context!();
+    #[cfg(windows)]
+    if let Err(error) = taskbar::set_process_id(&context.config().identifier) {
+        tracing::warn!("设置 Tide 进程标识失败：{error}");
+    }
     let mut builder = tauri::Builder::default();
     if std::env::var_os("TM_DISABLE_SINGLE_INSTANCE").is_none() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| restore(app)));
@@ -122,6 +129,11 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState::default())
         .setup(|app| {
+            let window = app.get_webview_window("main").ok_or("找不到主窗口")?;
+            #[cfg(windows)]
+            if let Err(error) = taskbar::set_window_id(window.hwnd()?.0, &app.config().identifier) {
+                tracing::warn!("设置 Tide 任务栏分组失败：{error}");
+            }
             let show = MenuItemBuilder::with_id("show", "打开 Tide").build(app)?;
             let agents = MenuItemBuilder::with_id("agents", "Agent 速览").build(app)?;
             let ball = MenuItemBuilder::with_id("ball", "切换悬浮球").build(app)?;
@@ -169,7 +181,6 @@ pub fn run() {
                     }
                 })
                 .build(app)?;
-            let window = app.get_webview_window("main").ok_or("找不到主窗口")?;
             if let Some(display) = window.current_monitor()? {
                 let work = display
                     .work_area()
@@ -230,6 +241,6 @@ pub fn run() {
             float_ball::snap_float_ball,
             float_ball::get_float_ball_position,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("无法启动 Tide");
 }

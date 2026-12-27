@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { modelGroup, modelRoute, requestTotals, feeLines, priceBand, priceRule } from "./requestLog";
+import { displayModel, providerName, modelGroup, modelRoute, requestTotals, feeLines, priceBand, priceRule } from "./requestLog";
 import type { RequestRow } from "./types";
 
 function response(provider: string | null, cost: number | null): RequestRow {
@@ -23,6 +23,24 @@ describe("请求明细的模型分组", () => {
       ["gpt-6.3-astra · one", 4], ["gpt-6.3-astra · 未知供应商", 2], ["gpt-6.3-astra · two", 1],
     ]);
     expect(split[1][0]).toBe(modelGroup(rows[2], true));
+  });
+
+  it("反重力显示客户端档位和供应商，同时保留原始响应与计费分组", () => {
+    const row = {
+      ...response("google-gemini", 1), agent: "antigravity", model: "gemini-4-neon",
+      display_model: "Gemini Neon (Medium)", actual: "gemini-4-neon-h",
+    };
+    expect(displayModel(row)).toBe("Gemini Neon (Medium)");
+    expect(providerName(row.provider)).toBe("Google Gemini");
+    expect(modelRoute(row).at(-1)?.model).toBe("gemini-4-neon-h");
+    expect(modelGroup(row, false)).toBe("gemini-4-neon");
+  });
+
+  it("平均生成速度按生成时长加权，忽略缺失速度的响应", () => {
+    const row = response(null, null);
+    const first = { ...row, speed: 100, first_ms: 300 };
+    expect(requestTotals([row, first]).speed).toBeCloseTo(100);
+    expect(requestTotals([first, { ...row, speed: 50, first_ms: 100 }]).speed).toBeCloseTo(40 / 0.6);
   });
 
   it("保留无价用量，计价覆盖率排除没有用量的错误事件", () => {

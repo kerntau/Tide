@@ -5,7 +5,7 @@
   import {
     REQUEST_LOG_COLUMNS, resolveRequestLogColumns, requestLogPinnedStart, setRequestLogColumn,
     TOGGLEABLE_REQUEST_LOG_COLUMNS, formatChineseNumber, hitRate, hitRatio, requestTotals, failed, modelName,
-    statusText, requestModel, modelGroup, modelRoute, feeLines, priceBand, priceRule, priceIssue, type RequestLogColumnId,
+    statusText, requestModel, displayModel, providerName, modelGroup, modelRoute, feeLines, priceBand, priceRule, priceIssue, type RequestLogColumnId,
   } from "./requestLog";
 
   let { snapshot: live, currency, readHistory, visible, splitProviders }: {
@@ -137,7 +137,7 @@
       if (row.time_ms < since || (model && model !== requestModel(row) && model !== modelGroup(row, splitProviders))) return false;
       if ((agent && row.agent !== agent) || (errorsOnly && !failed(row))) return false;
       if (!search || exactSession) return true;
-      return [modelGroup(row, splitProviders), row.requested, row.sent, row.actual, row.provider, row.project, row.session, row.effort, row.protocol,
+      return [modelGroup(row, splitProviders), row.display_model, row.requested, row.sent, row.actual, row.provider, providerName(row.provider), row.project, row.session, row.effort, row.protocol,
         statusText(row), aliasHint(row), row.usage.messages && priceBand(row.rate), agentName(row.agent), fmtTime(row.time_ms / 1000), ...[row.requested, row.sent, row.actual].map(modelName)]
         .join(" ").toLowerCase().includes(search);
     });
@@ -266,7 +266,7 @@
       <span>Token 用量</span>
       <strong>{formatChineseNumber(totals.total, { decimals: 2 })}</strong>
     </div>
-    <div title="有计时的响应中，输出 Token 总数除以对应请求的总耗时">
+    <div title="仅统计有生成速度的记录，用输出 Token 总数除以对应的生成总时长">
       <span>平均生成速度</span>
       <strong>{totals.speed?.toFixed(1) ?? '—'}<small>tok/s</small></strong>
     </div>
@@ -373,19 +373,23 @@
                   <div class="agent" title={agentName(row.agent)}><Mark id={row.agent} name={agentName(row.agent)} /><span>{agentName(row.agent)}</span></div>
                 {:else if id === "model"}
                   {@const name = requestModel(row)}
-                  <button class="model" class:muted={!name} onclick={() => showRequest(row, true)}
-                    title={(name || "会话未提供模型") + (row.usage.messages ? " · " + priceBand(row.rate) : "") + " · 查看明细"}>{modelName(name)}</button>
+                  {@const display = displayModel(row)}
+                  <button class="model" class:identified={!!row.display_model} class:muted={!name} onclick={() => showRequest(row, true)}
+                    title={[name ? display : "会话未提供模型", row.actual !== display && row.actual, row.usage.messages && priceBand(row.rate), "查看明细"].filter(Boolean).join(" · ")}>{display}</button>
+                  {#if !compact && row.display_model && row.actual && row.actual !== display && !columns.includes("actual")}
+                    <small class="response-model" title={"实际模型 · " + row.actual}>{row.actual}</small>
+                  {/if}
                   {#if !compact && aliasHint(row)}
                     <small title={"同名请求曾返回 " + aliasHint(row) + "，仅供参考"}>参考 · {modelName(aliasHint(row))}</small>
                   {/if}
                   {#if splitProviders && !columns.includes("provider")}
-                    <small class="inline-provider" title={row.provider ?? "未知供应商"}>{row.provider ?? "未知供应商"}</small>
+                    <small class="inline-provider" title={row.provider ?? "未知供应商"}>{providerName(row.provider) ?? "未知供应商"}</small>
                   {/if}
                 {:else if id === "total"}
                   <b title={fmtInt(totalTokens(row.usage))}>{row.usage.messages ? formatChineseNumber(totalTokens(row.usage)) : "—"}</b>
                 {:else if id === 'provider'}
                   <div class="source" title={row.provider ?? '会话未记录供应商'}>
-                    {row.provider ?? (splitProviders ? '未知供应商' : '—')}
+                    {providerName(row.provider) ?? (splitProviders ? '未知供应商' : '—')}
                   </div>
                   {#if !compact && (row.protocol || row.project)}
                     <div class="badges">
@@ -460,7 +464,8 @@
       {#if selected.turn_summary}<dt>记录来源</dt><dd>Claude Desktop · 按轮次与模型汇总</dd>{/if}
       <dt>项目</dt><dd>{selected.project ?? '—'}</dd>
       <dt>会话</dt><dd><button class="link" title="筛选该会话的请求" onclick={() => filterSession(selected!.session, selected!.agent)}>{selected.session}</button></dd>
-      <dt>供应商</dt><dd>{selected.provider ?? '—'}</dd>
+      <dt>供应商</dt><dd>{providerName(selected.provider) ?? '—'}</dd>
+      {#if selected.display_model}<dt>客户端型号</dt><dd>{selected.display_model}</dd>{/if}
       {#if selected.protocol}<dt>请求协议</dt><dd>{selected.protocol}</dd>{/if}
       {#each modelRoute(selected) as stage}
         <dt>{selected.turn_summary && !selected.actual ? "记录模型" : stage.label}</dt><dd>{stage.model}</dd>
@@ -471,6 +476,10 @@
     </dl>
     {#if selected.usage.messages}
       <dl>
+        {#if selected.context}
+          <dt>上下文估计</dt>
+          <dd>{fmtInt(selected.context.used)} / {fmtInt(selected.context.limit)} Token · {(selected.context.used / selected.context.limit * 100).toFixed(1)}%</dd>
+        {/if}
         <dt>总 Token</dt><dd>{fmtInt(totalTokens(selected.usage))}</dd>
         <dt>输入 / 输出</dt><dd>{fmtInt(selected.usage.input)} / {fmtInt(selected.usage.output)}</dd>
         <dt>其中推理</dt><dd>{fmtInt(selected.usage.reasoning)}</dd>
@@ -563,6 +572,7 @@
   .pricing { border-top: 1px solid var(--line); font-variant-numeric: tabular-nums }
   .pricing summary { cursor: var(--cursor-action); color: var(--accent); padding: 10px 0; font-weight: 500 }
   button.model { text-align: left; white-space: nowrap; font: inherit }
+  button.model.identified, td small.response-model { max-width: 174px; }
   .fee small { max-width: 88px; margin-inline-start: auto; font-size: 11px; line-height: 1.1 }
   .fee { color: var(--muted); text-align: right; font: inherit; font-variant-numeric: tabular-nums }
   .fee.cost { color: var(--ink) }

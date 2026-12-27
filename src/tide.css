@@ -13,3 +13,20 @@
   --tide-radius: 10px;
   --tide-font: "Segoe UI Variable Text", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
 }
+
+/* Agent 标识、实时曲线、分时柱和单来源热力图使用同一组明暗主题色。 */
+[data-agent="claude-code"] { --agent-color: light-dark(#bf591f, #f7a265); }
+[data-agent="claude-desktop"] { --agent-color: light-dark(#c84f4a, #fc8f81); }
+[data-agent="codex"] { --agent-color: light-dark(#247ab8, #66b9f0); }
+[data-agent="antigravity"] { --agent-color: light-dark(#008378, #4ed0b8); }
+[data-agent="minimax"] { --agent-color: light-dark(#cc3966, #ff7fa4); }
+[data-agent="dsh"] { --agent-color: light-dark(#465bd4, #92a1ff); }
+[data-agent="pi"] { --agent-color: light-dark(#a46a09, #e7b763); }
+[data-agent="pi-desktop"] { --agent-color: light-dark(#167893, #72cce3); }
+[data-agent="cursor"] { --agent-color: light-dark(#607182, #a6b9ce); }
+[data-agent="gemini"] { --agent-color: light-dark(#316dd5, #84b0ff); }
+[data-agent="kimi"] { --agent-color: light-dark(#a34496, #ec95df); }
+[data-agent="copilot"] { --agent-color: light-dark(#51566c, #bdc5e4); }
+[data-agent="qoder-cn"] { --agent-color: light-dark(#36853b, #84cd79); }
+[data-agent="t3"] { --agent-color: light-dark(#ac4881, #ed90ba); }
+[data-agent="mimocode"] { --agent-color: light-dark(#b95118, #ffa575); }

@@ -1,9 +1,12 @@
 <script lang="ts">
   import ChartTooltip from "../components/ChartTooltip.svelte";
-  import type { TrendBucket } from "./types";
+  import type { AgentSnapshot, TrendBucket } from "./types";
+  import { throughputStacks } from "./agentOverview";
   import { agentName, fmtTime } from "./types";
 
-  let { buckets, agent }: { buckets: TrendBucket[]; agent: string; } = $props();
+  let { buckets, agents, agent }: { buckets: TrendBucket[]; agents: AgentSnapshot[]; agent: string; } = $props();
+  const stacks = $derived(agent ? null : throughputStacks(buckets, agents));
+  const sources = $derived(stacks?.sources ?? []);
 
   let width = $state(960);
   let hover = $state<number | null>(null);
@@ -44,6 +47,7 @@
       return {
         ...b,
         x,
+        parts: stacks?.series[i] ?? [],
         barX: x + step * 0.14,
         barWidth: Math.max(1, step * 0.72),
         barY: top + plotH - barHeight(b.throughput),
@@ -71,16 +75,24 @@
   );
 </script>
 
-<section class="panel trend-panel">
+<section class="panel trend-panel" data-agent={agent}>
   <div class="panel-head">
     <h2>{agent ? agentName(agent) : "全局"}趋势 · 近 60 分钟</h2>
     {#if !empty}
       <div class="legend">
-        <span class="output">平均吞吐量 <b>峰值 {peakTput.toFixed(1)} tok/s</b></span>
+        <span class="output" class:stacked={sources.length > 1} data-agent={agent || sources[0]}>
+          {#if sources.length === 1}{agentName(sources[0])}{/if}平均吞吐量 <b>峰值 {peakTput.toFixed(1)} tok/s</b></span>
         <span class="sessions">活跃会话 <b>峰值 {peakSessions}</b></span>
       </div>
     {/if}
   </div>
+  {#if sources.length > 1}
+    <div class="sources">
+      {#each sources as id (id)}
+        <span class="source" data-agent={id}>{agentName(id)}</span>
+      {/each}
+    </div>
+  {/if}
   {#if empty}
     <div class="empty">近 60 分钟暂无会话活动</div>
   {:else}
@@ -92,7 +104,13 @@
           <text x={W - right + 8} y={g.y + 3}>{g.sessions}</text>
         {/each}
         {#each bars as b}
-          <rect x={b.barX} y={b.barY} width={b.barWidth} height={b.barH} rx="2" class="bar" class:current={focus === b} />
+          {#each b.parts as part}
+            <rect x={b.barX} y={top + plotH - barHeight(part.offset + part.speed)}
+              width={b.barWidth} height={barHeight(part.speed)} rx={b.parts.length === 1 ? 2 : 0}
+              class="bar" data-agent={part.id} class:current={focus === b} />
+          {:else}
+            <rect x={b.barX} y={b.barY} width={b.barWidth} height={b.barH} rx="2" class="bar" class:current={focus === b} />
+          {/each}
         {/each}
         <path d={linePath} />
         {#each bars as b, i}
@@ -113,6 +131,14 @@
           <div class="tip">
             {fmtTime(focus.minute).slice(0, 5)}
             <div>平均吞吐量 <b>{focus.throughput.toFixed(1)} tok/s</b></div>
+            {#if sources.length > 1}
+              {#each focus.parts as part}
+                <div>
+                  <span class="source" data-agent={part.id}>{agentName(part.id)}</span>
+                  <b>{part.speed.toFixed(1)} tok/s</b>
+                </div>
+              {/each}
+            {/if}
             <div>活跃会话 <b>{focus.sessions}</b></div>
           </div>
         {/if}
@@ -132,14 +158,17 @@
   .legend, .legend span, .tip div { display: flex; align-items: center; gap: 7px }
   .legend { color: var(--secondary); font-size: 12px; gap: 20px }
   .legend span::before { content: ""; border-radius: 2px; width: 10px; height: 10px }
-  .output::before { background: var(--accent) }
+  .sources { display: flex; gap: 6px 16px; flex-wrap: wrap; color: var(--secondary); padding: 0 var(--pad) 6px; font-size: 12px }
+  .source { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap }
+  .source::before, .output::before { content: ""; width: 9px; height: 9px; border-radius: 2px; background: var(--agent-color, var(--accent)) }
+  .output.stacked::before { display: none }
   .legend .sessions::before { height: 3px; width: 13px; background: var(--green) }
   b { color: var(--ink); font-weight: 550 }
   svg { position: absolute; inset: 0; width: 100%; height: 100% }
   .grid, .guide { stroke: var(--line); stroke-dasharray: 3 4 }
   .guide { stroke: var(--muted); pointer-events: none }
   text { fill: var(--muted); font-size: 11px }
-  .bar { fill: var(--accent); opacity: .75 }
+  .bar { fill: var(--agent-color, var(--accent)); opacity: .84 }
   .current { opacity: 1 }
   path { fill: none; stroke: var(--green); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round }
   circle { fill: var(--paper); stroke: var(--green); stroke-width: 1.5 }

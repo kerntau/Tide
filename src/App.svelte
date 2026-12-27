@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import { MediaQuery } from "svelte/reactivity";
   import Toggle from "./lib/components/Toggle.svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -55,9 +54,6 @@
   let snapshot = $derived(sample && selected
     ? { ...sample, agents: candidates.filter((agent) => selected?.includes(agent.id)) }
     : sample);
-  const wide = new MediaQuery("(min-width: 1220px)");
-  let horizontal = $state(localStorage.getItem("tide-navigation") === "top");
-  let sidebar = $derived(wide.current && !horizontal);
   let sourceOptions = $derived([
     ...(!selected || (snapshot?.agents.length ?? 0) > 1
       ? [{ value: "all", label: "用量汇总", running: false }] : []),
@@ -125,16 +121,7 @@
     monitor?.openSession(id, agent);
   }
 
-  function toggleNavigation() {
-    horizontal = !horizontal;
-    localStorage.setItem("tide-navigation", horizontal ? "top" : "side");
-  }
-
   function chooseSource(provider: string) {
-    if (!sidebar && sourceOptions.length === 1) {
-      manager.open();
-      return;
-    }
     $activeProvider = provider;
     navigate("dashboard");
   }
@@ -274,18 +261,6 @@
 <svelte:window onkeydown={handleShortcut} />
 <svelte:document onvisibilitychange={() => { background = document.hidden; }} />
 
-{#snippet sources()}
-  <Toggle
-    active={$activeProvider}
-    options={sourceOptions}
-    desktop
-    vertical={sidebar}
-    showSelection={page === "dashboard"}
-    brandTheming={false}
-    onChange={chooseSource}
-  />
-{/snippet}
-
 <CloseDialog bind:this={closeDialog} {ball} />
 <UpdateDialog bind:this={updates} />
 
@@ -293,19 +268,13 @@
   <LaunchScreen />
 {/if}
 
-<div class="desktop" class:sidebar inert={launching}>
+<div class="desktop" inert={launching}>
   <header>
     <div class="rail">
       <div class="brand">
         <img src={icon} alt="" />Tide
-        {#if wide.current}
-          <button class="layout" aria-label={sidebar ? "切换到顶部导航" : "切换到侧边导航"}
-            title={sidebar ? "切换到顶部导航" : "切换到侧边导航"} onclick={toggleNavigation}>
-            <Icon name="columns" size={15} />
-          </button>
-        {/if}
       </div>
-      <nav aria-label="监控页面" style:--count={pages.length} style:--index={navIndex}>
+      <nav aria-label="监控页面" style:--index={navIndex}>
         {#each pages as tab, index}
           <button
             class:active={page === tab.id}
@@ -314,32 +283,38 @@
             title={tab.title + "  " + shortcutKey + (index + 1)}
             onclick={() => navigate(tab.id)}
           >
-            <Icon name={tab.icon} size={sidebar ? 16 : 15} />{tab.title}
-            {#if sidebar && tab.id === "agents" && snapshot?.active_sessions.length}
+            <Icon name={tab.icon} size={16} />{tab.title}
+            {#if tab.id === "agents" && snapshot?.active_sessions.length}
               <span class="nav-count">{snapshot.active_sessions.length}</span>
             {/if}
           </button>
         {/each}
       </nav>
-      {#if sidebar && snapshot}
+      {#if snapshot}
         {@const runningCount = sourceOptions.filter((source) => source.running).length}
         <div class="source-nav">
           <h2>我的 Agent{#if runningCount}<span>{runningCount} 个运行中</span>{/if}</h2>
-          {@render sources()}
+          <Toggle
+            active={$activeProvider}
+            options={sourceOptions}
+            desktop
+            vertical
+            showSelection={page === "dashboard"}
+            brandTheming={false}
+            onChange={chooseSource}
+          />
         </div>
       {/if}
     </div>
     <div class="tools">
-      {#if sidebar}
-        <h1>
-          {pages[navIndex].title}
-          {#if page === "dashboard" && $activeProvider !== "all"}
-            <Icon name="right" size={14} /><span>{AGENT_NAMES[$activeProvider] ?? $activeProvider}</span>
-          {/if}
-        </h1>
-      {/if}
-      {#if page !== "agents" || !sidebar}
-        <button class="manage grouping" class:reserved={page === "agents"} class:filtered={splitProviders}
+      <h1>
+        {pages[navIndex].title}
+        {#if page === "dashboard" && $activeProvider !== "all"}
+          <Icon name="right" size={14} /><span>{AGENT_NAMES[$activeProvider] ?? $activeProvider}</span>
+        {/if}
+      </h1>
+      {#if page !== "agents"}
+        <button class="manage grouping" class:filtered={splitProviders}
           role="switch" aria-checked={splitProviders} aria-label="按供应商区分" disabled={applying}
           title={splitProviders ? "已按供应商区分，点击合并同名模型" : "按供应商区分同名模型，不影响费用和用量"}
           onclick={toggleGrouping}>
@@ -384,9 +359,8 @@
     {#if snapshot}
       {#key selected}
         {#if page === "dashboard"}
-          <UsageDashboard {snapshot} {currency} {splitProviders} {openSession} custom={selected !== null} optionCount={sourceOptions.length}
-            onReady={launching ? () => { launching = false; } : undefined}
-            filters={sidebar ? undefined : sources} />
+          <UsageDashboard {snapshot} {currency} {splitProviders} {openSession} custom={selected !== null}
+            onReady={launching ? () => { launching = false; } : undefined} />
         {/if}
         {#if visitedMonitor}
           <MonitorViews bind:this={monitor} {background} {snapshot} {currency} {splitProviders} {page} {navigate} custom={selected !== null} />
@@ -465,23 +439,18 @@
     --switch-w: 28px;
     --switch-h: 17px;
     display: grid;
-    grid-template: 52px minmax(0, 1fr) var(--status-h) / minmax(0, 1fr);
+    grid-template-columns: clamp(174px, 14vw, 204px) minmax(0, 1fr);
+    grid-template-rows: 52px minmax(0, 1fr) var(--status-h);
+    grid-template-areas: "rail toolbar" "rail content" "rail status";
     height: 100%;
     font: 400 13px/1.4 var(--font-ui);
     font-variant-numeric: tabular-nums;
   }
-  .rail { display: contents; }
-  header, footer {
+  header { display: contents; }
+  footer {
     padding: 0 var(--gutter);
     background: var(--surface);
     color: var(--t2);
-  }
-  header {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: center;
-    gap: clamp(16px, 2.4vw, 36px);
-    border-bottom: 1px solid var(--border);
   }
   .brand, .tools, .currencies, .ball, footer, .sample, .importing, .totals, .warning-title, button {
     display: flex;
@@ -522,34 +491,9 @@
   }
   button:hover { background: var(--surface-hover); color: var(--t1); }
   button:active { background: var(--surface-press); }
-  .tools > button:active, .brand button:active, footer button:active { transform: scale(.97); }
+  .tools > button:active, footer button:active { transform: scale(.97); }
   .theme :global(svg) { transition: transform var(--t-normal) var(--ease-out); }
   .theme:hover :global(svg) { transform: rotate(-14deg); }
-  nav {
-    display: grid;
-    grid-template-columns: repeat(var(--count), minmax(0, 1fr));
-    align-items: center;
-    width: min(100%, 530px);
-    align-self: stretch;
-    position: relative;
-    isolation: isolate;
-  }
-  nav::before {
-    content: "";
-    position: absolute;
-    z-index: -1;
-    bottom: -1px;
-    width: calc(100% / var(--count));
-    height: 2px;
-    background: var(--highlight);
-    transform: translateX(calc(100% * var(--index))) scaleX(.68);
-    transition: transform var(--t-normal) var(--ease-out);
-  }
-  nav button { min-width: 0; height: 30px; font-weight: 500; border-radius: 6px; }
-  nav button.active { color: var(--highlight); font-weight: 600; background: transparent; }
-  .tools { justify-self: end; gap: 8px; font-size: 12px; }
-  /* 顶栏切到速览时保留原来的导航宽度，避免鼠标下的标签换位。 */
-  .grouping.reserved { visibility: hidden; }
   .currencies {
     position: relative;
     padding: 2px;
@@ -648,28 +592,21 @@
   .warning-title { justify-content: space-between; padding: 10px 12px 10px 16px; font-weight: 600; color: var(--t1); }
   ul { max-height: 42vh; overflow: auto; list-style: none; }
   li { padding: 10px 16px; user-select: text; border-top: 1px solid var(--border); }
-  .brand .layout {
-    color: var(--t3);
-    width: 26px;
-    height: 26px;
-    margin-left: auto;
-  }
-  .layout:hover { color: var(--t1); }
-  .desktop.sidebar {
-    grid-template-columns: clamp(184px, 13vw, 204px) minmax(0, 1fr);
-    grid-template-areas: "rail toolbar" "rail content" "rail status";
-  }
-  .sidebar header { display: contents; }
-  .sidebar main { grid-area: content; }
-  .sidebar footer { grid-area: status; }
-  .sidebar .tools {
+  main { grid-area: content; }
+  footer { grid-area: status; }
+  .tools {
     grid-area: toolbar;
-    justify-self: stretch;
+    font-size: 12px;
+    gap: 8px;
+    min-width: 0;
+    color: var(--t2);
     background: var(--surface);
     padding: 0 var(--gutter);
     border-bottom: 1px solid var(--border);
   }
   h1 {
+    min-width: 0;
+    white-space: nowrap;
     margin: 0 auto 0 0;
     display: flex;
     align-items: center;
@@ -678,9 +615,9 @@
     color: var(--t1);
     font-weight: 620;
   }
-  h1 span { font-size: 13px; font-weight: 500; color: var(--t2); }
+  h1 span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; color: var(--t2); }
   h1 :global(svg) { color: var(--t3); }
-  .sidebar .rail {
+  .rail {
     grid-area: rail;
     display: flex;
     flex-direction: column;
@@ -689,8 +626,12 @@
     min-width: 0;
     border-right: 1px solid var(--border);
   }
-  .sidebar .brand { padding-inline: 6px 0; min-height: 52px; }
-  .sidebar nav {
+  .brand { padding-inline: 6px 0; min-height: 52px; }
+  nav {
+    display: grid;
+    align-items: center;
+    position: relative;
+    isolation: isolate;
     --row: 34px;
     --space: 3px;
     grid-template-columns: 1fr;
@@ -698,8 +639,7 @@
     padding: 8px 0 14px;
     border-bottom: 1px solid var(--border);
   }
-  .sidebar nav::before { display: none; }
-  .sidebar nav::after {
+  nav::after {
     content: "";
     position: absolute;
     pointer-events: none;
@@ -711,14 +651,16 @@
     transform: translateY(calc((100% + var(--space)) * var(--index)));
     transition: transform var(--t-normal) var(--ease-out);
   }
-  .sidebar nav button {
+  nav button {
+    font-weight: 500;
+    min-width: 0;
     width: 100%;
     height: var(--row);
     padding-inline: 10px;
     gap: 10px;
     justify-content: flex-start;
   }
-  .sidebar nav button.active { color: var(--tide); }
+  nav button.active { color: var(--tide); font-weight: 600; background: transparent; }
   .nav-count {
     margin-left: auto;
     min-width: 18px;
@@ -739,39 +681,26 @@
     margin: 16px 10px 7px;
   }
   h2 span { color: var(--t3); font-size: 11px; font-weight: 400; }
-  @media (max-width: 1220px) {
-    header { gap: 20px; }
-    .tools { gap: 7px; }
-    .ball { padding-left: 10px; gap: 7px; }
-    .tools .manage { padding: 0 9px; }
-  }
-  @media (max-width: 1150px) {
-    .manage span { display: none; }
-    .tools .manage { padding: 0; width: 28px; }
-    nav button { gap: 5px; }
-    .tools .grouping { width: auto; padding: 0 8px; }
-    .grouping span { display: inline; }
-  }
-  @media (max-width: 1000px) {
-    nav :global(svg), .rate { display: none; }
+  @media (max-width: 1100px) {
+    .tools { gap: 6px; }
+    .ball { gap: 6px; padding-left: 8px; }
     footer { gap: 3px; }
     footer button { padding: 0 5px; }
-    .importing progress { display: none; }
     .sample::after { margin-left: 2px; }
+    .importing progress { display: none; }
+    footer:has(.importing, .warnings) .rate { display: none; }
+  }
+  @media (max-width: 980px) {
+    .tools .manage { width: 28px; padding: 0; }
+    .manage span, .rate, footer:has(.warnings, .importing) time { display: none; }
     footer:has(.importing) .update span { display: none; }
-  }
-  @media (max-width: 940px) {
-    header { gap: 12px; }
-    .brand { font-size: 0; gap: 0; }
-    .tools { gap: 5px; }
-  }
-  @media (max-width: 820px) {
-    .brand { font-size: 0; gap: 0; }
-    .tools { gap: 3px; }
-    .ball { font-size: 0; padding-left: 4px; }
-    .sample::after, footer button :global(svg), .importing { display: none; }
+    .totals { gap: 0; margin-right: -5px; }
+    .importing { margin: 0; }
   }
   @media (max-height: 700px) {
+    nav { --row: 31px; --space: 2px; padding-bottom: 10px; }
+    .brand { min-height: 46px; }
+    h2 { margin-block: 10px 6px; }
     .desktop { grid-template-rows: 46px minmax(0, 1fr) var(--status-h); --status-h: 28px; }
   }
 </style>

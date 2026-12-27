@@ -287,6 +287,8 @@ struct SessionState {
     activity: Activity,
     provider: Option<String>,
     log_path: Option<PathBuf>,
+    context: Option<ContextUsage>,
+    pending: Option<sqlite::PendingGeneration>,
     latency_ms: Option<u64>,
     first_token_ms: Option<u64>,
     turn_ms: Option<u64>,
@@ -442,6 +444,16 @@ impl Monitor {
             return self.poll_all(now);
         }
         self.read_hot_files(now);
+        // 目录发现之间只跟进活跃的反重力会话，避免反复遍历所有历史数据库。
+        let databases: Vec<_> = self
+            .antigravity_states
+            .iter()
+            .filter(|(_, state)| state.last_active >= now - ACTIVE_SECS)
+            .map(|(path, _)| path.clone())
+            .collect();
+        for path in databases {
+            self.poll_antigravity_file(&path, now);
+        }
         // Code 汇总留到下一次目录发现后再合并，避免先到的账本与新文件里的明细重复。
         Ok(())
     }
@@ -799,6 +811,8 @@ impl Monitor {
             activity: Activity::Active,
             provider: None,
             log_path: None,
+            context: None,
+            pending: None,
             latency_ms: None,
             first_token_ms: None,
             turn_ms: None,
@@ -874,6 +888,10 @@ impl Monitor {
                 .filter(|ms| ms / 1000 == ts)
                 .unwrap_or_else(|| ts.saturating_mul(1000));
             if ts >= session.last_event_ms / 1000 {
+                if agent == AgentKind::Antigravity && has_usage {
+                    session.context = event.telemetry.context;
+                    session.pending = None;
+                }
                 session.last_event_ms = session.last_event_ms.max(event_ms);
                 // Codex 先记录工具调用，再写本轮计费。计费记录不能结束正在进行的工具或审批。
                 let billing_only = agent == AgentKind::Codex
@@ -992,27 +1010,47 @@ impl Monitor {
             .collect();
         files.sort();
         for path in files {
-            let result = {
-                let state = self.antigravity_states.entry(path.clone()).or_default();
-                sqlite::antigravity_db(&path, state, now)
+            self.poll_antigravity_file(&path, now);
+        }
+    }
+
+    fn poll_antigravity_file(&mut self, path: &Path, now: i64) {
+        let state = self.antigravity_states.entry(path.to_owned()).or_default();
+        let (events, touches) = match sqlite::antigravity_db(path, state, now) {
+            Ok(batch) => batch,
+            Err(error) => {
+                self.add_sqlite_warning(error);
+                return;
+            }
+        };
+        let pending = state.pending;
+        for event in events {
+            self.apply_event(event, now);
+        }
+        for touch in touches {
+            let Some(session) = self.touch_session(
+                AgentKind::Antigravity,
+                &touch.session_id,
+                touch.project.as_deref(),
+                touch.ts,
+                now,
+            ) else {
+                continue;
             };
-            match result {
-                Ok((events, touches)) => {
-                    for event in events {
-                        self.apply_event(event, now);
-                    }
-                    for touch in touches {
-                        self.touch_session(
-                            AgentKind::Antigravity,
-                            &touch.session_id,
-                            touch.project.as_deref(),
-                            touch.ts,
-                            now,
-                        );
+            if let Some(generation) = pending {
+                if let Some(model) = generation.model.map(pricing::model_id) {
+                    if session.model.as_ref() != Some(&model) {
+                        session.provider = None;
+                        session.context = None;
+                        session.model = Some(model);
                     }
                 }
-                Err(error) => self.add_sqlite_warning(error),
+                session.activity = Activity::Working;
+                session.last_event_ms = session.last_event_ms.max(generation.started_ms);
+            } else if session.pending.is_some() {
+                session.activity = Activity::Interrupted;
             }
+            session.pending = pending;
         }
     }
 
@@ -1052,6 +1090,9 @@ impl Monitor {
     }
 
     fn session_context(&self, session: &SessionState) -> Option<ContextUsage> {
+        if session.context.is_some() {
+            return session.context;
+        }
         session
             .log_path
             .as_ref()
@@ -1283,7 +1324,10 @@ impl Monitor {
         for session in sessions {
             let active = session.last_activity >= active_cutoff;
             let activity = match session.activity {
-                Activity::Working | Activity::Tool if now - session.last_event_ms / 1000 >= 120 => {
+                Activity::Working | Activity::Tool
+                    if now - session.last_event_ms / 1000 >= 120
+                        && !(active && session.pending.is_some()) =>
+                {
                     Activity::Quiet
                 }
                 Activity::Active if !active => Activity::Idle,
@@ -2386,9 +2430,7 @@ mod tests {
         let pd_db = root.join("pi.sqlite");
         {
             let conn = rusqlite::Connection::open(&pd_db).unwrap();
-            let usage_json = format!(
-                r#"{{"operations":[{{"operationId":"op-jsonl","modelId":"m-pd","inputTokens":10,"outputTokens":20}},{{"operationId":"op-sql","modelId":"m-pd","inputTokens":7,"outputTokens":8}}]}}"#
-            );
+            let usage_json = r#"{"operations":[{"operationId":"op-jsonl","modelId":"m-pd","inputTokens":10,"outputTokens":20},{"operationId":"op-sql","modelId":"m-pd","inputTokens":7,"outputTokens":8}]}"#;
             conn.execute_batch(
                 "CREATE TABLE projects (id INTEGER PRIMARY KEY, path TEXT);
                  CREATE TABLE sessions (id TEXT PRIMARY KEY, project_id INTEGER, updated_at INTEGER, deleted_at INTEGER);

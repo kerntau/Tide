@@ -515,7 +515,7 @@ mod tests {
         let mut state = FileState::default();
         assert!(read_events(AgentKind::ClaudeCode, &path, &mut state, 1_800_000_000).is_empty());
         // 补全整行
-        write!(file, "{}\n", &first[20..]).unwrap();
+        writeln!(file, "{}", &first[20..]).unwrap();
         file.flush().unwrap();
         let events = read_events(AgentKind::ClaudeCode, &path, &mut state, 1_800_000_000);
         assert_eq!(events.len(), 1);

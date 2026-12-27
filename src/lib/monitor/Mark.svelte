@@ -34,7 +34,7 @@
   const logo = $derived(logos.get(id));
 </script>
 
-<span class="mark" aria-hidden="true">
+<span class="mark" data-agent={id} aria-hidden="true">
   {#if logo}
     <img src={logo} alt={name} draggable="false"
       class:light={id === "pi" || id === "mimocode"}
@@ -49,7 +49,7 @@
 <style>
   .mark, [data-provider] { display: grid; place-items: center; }
   .mark { width: 36px; height: 36px; flex: none; }
-  [data-provider] { color: var(--accent); }
+  [data-provider] { color: var(--agent-color, var(--accent)); }
   img { width: min(100%, 30px); height: min(100%, 30px); object-fit: contain; }
   :global([data-theme="light"]) .light,
   :global([data-theme="dark"]) .dark { filter: invert(1); }

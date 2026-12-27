@@ -210,6 +210,9 @@ pub struct Telemetry {
     pub(crate) price_issue: Option<PriceIssue>,
     pub(crate) rate: Option<super::pricing::Rate>,
     pub(crate) request: Metadata,
+    /// 客户端提供的可读名称（含推理档位）和本次请求的上下文估计。
+    pub(crate) display_model: Option<String>,
+    pub(crate) context: Option<crate::monitor::ContextUsage>,
     pub activity: Activity,
     pub provider: Option<String>,
     pub first_token_ms: Option<u64>,
@@ -477,7 +480,12 @@ impl Event {
     pub(super) fn prepare_usage(&mut self) {
         let meta = &mut self.telemetry;
         let raw = meta.request.actual.as_deref().unwrap_or(&self.model).trim();
-        let mut model = raw;
+        // 反重力同一 Gemini Neon 档位偶有内部响应后缀。保留原始返回值给明细，
+        // 只有客户端型号和返回标识同时匹配时才归入对应的公开计费型号。
+        let mut model = match (self.agent, self.model.as_str(), raw) {
+            (AgentKind::Antigravity, "gemini-4-neon-medium", "gemini-4-neon-h") => "gemini-4-neon",
+            _ => raw,
+        };
         meta.provider = meta.provider.as_deref().and_then(provider_id);
         if let Some((prefix, name)) = raw.rsplit_once('/') {
             if let Some(source) = provider_id(prefix).filter(|_| !name.is_empty()) {
