@@ -130,7 +130,6 @@
   .query { padding: 0 15px; min-height: 54px; gap: 10px; color: var(--t2); border-bottom: 1px solid var(--border); }
   input { appearance: none; min-width: 0; flex: 1; background: transparent; outline: none; border: 0; color: var(--t1); font: inherit; font-size: 15px; }
   .query:focus-within { border-color: color-mix(in srgb, var(--tide) 45%, var(--border)); }
-  .query input:focus-visible { outline: none; }
   input::placeholder { color: var(--t3); }
   button { border: 0; background: transparent; color: inherit; cursor: pointer; }
   .list { min-height: 0; padding: 5px 7px 9px; scrollbar-width: thin; overflow: auto; }

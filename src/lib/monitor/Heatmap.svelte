@@ -1,20 +1,27 @@
 <script lang="ts">
-  import { fmtInt, totalTokens, type AgentSnapshot, type Snapshot } from "./types";
-  import { formatChineseNumber } from "./requestLog";
+  import { agentName, fmtInt, fmtCompact, fmtCost, totalTokens, type AgentSnapshot, type Currency, type Snapshot } from "./types";
+  import ChartTooltip from "../components/ChartTooltip.svelte";
 
-  let { snapshot, agents, selected = $bindable(), period = $bindable(), openHistory }: {
+  let { snapshot, agents, currency, selected = $bindable(), period = $bindable(), openHistory }: {
     snapshot: Snapshot;
+    currency: Currency;
     agents: AgentSnapshot[];
     selected: string;
     period: string;
     openHistory: (day: string) => void;
   } = $props();
 
-  type Day = { tokens: number; records: number; sessions: number; };
-  const blank: Day = { tokens: 0, records: 0, sessions: 0 };
+  type Day = {
+    tokens: number; records: number; sessions: number;
+    cost: number | null; lead: string; max: number; sources: number;
+  };
+  const blank: Day = { tokens: 0, records: 0, sessions: 0, cost: null, lead: "", max: 0, sources: 0 };
   const weekdays = ["一", "二", "三", "四", "五", "六", "日"];
   const dayMs = 86400000;
   let hovered = $state("");
+  let keyboardDay = $state("");
+  let weeks = $derived(period === "recent" ? 13 : period === "half" ? 26 : 0);
+  let periodName = $derived(weeks ? "近 " + weeks + " 周" : period + " 年");
   let today = $derived(new Date(snapshot.now * 1000).toLocaleDateString("sv-SE"));
   let years = $derived([...new Set([today, ...snapshot.daily.map(d => d.day)].map(d => d.slice(0, 4)))].sort().reverse());
   let days = $derived.by(() => {
@@ -22,43 +29,50 @@
     for (const row of snapshot.daily) {
       if (selected && selected !== row.agent) continue;
       const day = result.get(row.day) ?? { ...blank };
-      day.tokens += totalTokens(row.usage);
+      const tokens = totalTokens(row.usage);
+      day.tokens += tokens;
+      day.sources++;
+      if (tokens > day.max) {
+        day.lead = row.agent;
+        day.max = tokens;
+      }
+      if (row.usage.cost != null) day.cost = (day.cost ?? 0) + row.usage.cost;
       day.records += row.usage.messages;
       day.sessions += row.sessions;
       result.set(row.day, day);
     }
     return result;
   });
-  let all = $derived([...days.values()].reduce((sum, day) => sum + day.tokens, 0));
 
   // 输入是本地日历日期。用 UTC 日期做整数日运算，避开夏令时切换产生的 23 或 25 小时日。
   let calendar = $derived.by(() => {
-    const recent = period === "recent";
+    const recent = weeks > 0;
     const end = recent ? Date.parse(today) : Date.UTC(Number(period), 11, 31);
-    const first = recent ? end - 25 * 7 * dayMs : Date.UTC(Number(period), 0, 1);
+    const first = recent ? end - (weeks - 1) * 7 * dayMs : Date.UTC(Number(period), 0, 1);
     const start = first - ((new Date(first).getUTCDay() + 6) % 7) * dayMs;
     const cells: { day: string; week: number; row: number; outside: boolean; }[] = [];
     const months = [];
-    const weeks = Math.floor((end - start) / (7 * dayMs)) + 1;
+    const columns = Math.floor((end - start) / (7 * dayMs)) + 1;
     for (let stamp = start; stamp <= end; stamp += dayMs) {
       const day = new Date(stamp).toISOString().slice(0, 10);
       const index = cells.length;
       const week = Math.floor(index / 7) + 1;
       const outside = (!recent && stamp < first) || day > today;
-      if ((day.endsWith("-01") || (recent && !index)) && week < weeks) {
+      if ((day.endsWith("-01") || (recent && !index)) && week < columns) {
         if (months.length && week - months[months.length - 1].week < 2) months.pop();
         months.push({ week, label: Number(day.slice(5, 7)) + "月" });
       }
       cells.push({ day, week, row: index % 7 + 2, outside });
     }
-    return { cells, months, weeks };
+    return { cells, months, weeks: columns };
   });
   let active = $derived(calendar.cells.filter(cell => !cell.outside && days.has(cell.day)));
   let periodTotal = $derived(active.reduce((sum, cell) => sum + days.get(cell.day)!.tokens, 0));
   let sorted = $derived(active.map(cell => days.get(cell.day)!.tokens).sort((a, b) => a - b));
   let peak = $derived(sorted.at(-1) ?? 0);
   let peakDay = $derived(active.find(cell => days.get(cell.day)?.tokens === peak)?.day ?? "");
-  let focusDay = $derived(hovered || peakDay);
+  let focusDay = $derived(hovered || keyboardDay || peakDay);
+  let firstTab = $derived(peakDay || active.at(-1)?.day);
   let focus = $derived(days.get(focusDay) ?? blank);
 
   function level(day: string) {
@@ -72,18 +86,31 @@
     const stats = days.get(day) ?? blank;
     return day + " · " + fmtInt(stats.tokens) + " Token · " + stats.sessions + " 个会话 · " + fmtInt(stats.records) + " 条用量记录";
   }
+
+  function move(event: KeyboardEvent, index: number) {
+    const steps: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, ArrowRight: 7, ArrowLeft: -7 };
+    const step = steps[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const cell = calendar.cells[index + step];
+    if (!cell || cell.outside) return;
+    hovered = "";
+    (event.currentTarget as HTMLElement).parentElement
+      ?.querySelector<HTMLButtonElement>('[data-day="' + cell.day + '"]')?.focus();
+  }
 </script>
 
 <section class="panel heatmap" data-agent={selected} aria-label="用量热力图">
   <div class="panel-head">
     <h2>用量热力图</h2>
     <div class="filters">
-      <select bind:value={selected} aria-label="按 Agent 筛选用量" onchange={() => hovered = ''}>
+      <select bind:value={selected} aria-label="按 Agent 筛选用量" onchange={() => { hovered = ""; keyboardDay = ""; }}>
         <option value="">全部 Agent</option>
         {#each agents as agent}<option value={agent.id}>{agent.name}</option>{/each}
       </select>
-      <select bind:value={period} aria-label="热力图时间范围" onchange={() => hovered = ''}>
-        <option value="recent">近 26 周</option>
+      <select bind:value={period} aria-label="热力图时间范围" onchange={() => { hovered = ""; keyboardDay = ""; }}>
+        <option value="recent">近 13 周</option>
+        <option value="half">近 26 周</option>
         {#each years as year}<option value={year}>{year} 年</option>{/each}
       </select>
       <button class="session-link" onclick={() => openHistory('')}>全部历史 →</button>
@@ -91,14 +118,13 @@
   </div>
   <div class="body">
     <div class="stats">
-      <span>累计 Token</span>
-      <strong>{formatChineseNumber(all, { decimals: 2 })}</strong>
-      <small>{fmtInt(all)} Token</small>
+      <span>{periodName}用量</span>
+      <strong>{fmtCompact(periodTotal)}</strong>
+      <small>{fmtInt(periodTotal)} Token</small>
       <dl>
-        <dt>{period === 'recent' ? '近 26 周' : period + ' 年'}</dt>
-        <dd title={fmtInt(periodTotal) + ' Token'}>{formatChineseNumber(periodTotal, { decimals: 2 })}</dd>
         <dt>活跃天数</dt><dd>{active.length} 天</dd>
-        <dt>单日峰值</dt><dd title={peakDay + ' · ' + fmtInt(peak) + ' Token'}>{formatChineseNumber(peak, { decimals: 2 })}</dd>
+        <dt>活跃日均</dt><dd>{active.length ? fmtCompact(periodTotal / active.length) : "—"}</dd>
+        <dt>单日峰值</dt><dd title={peakDay ? peakDay + ' · ' + fmtInt(peak) + ' Token' : undefined}>{peakDay ? fmtCompact(peak) : "—"}</dd>
       </dl>
     </div>
     <div class="chart">
@@ -110,18 +136,32 @@
           {#each weekdays as weekday, i}
             <span class="weekday" style:grid-row={i + 2}>{weekday}</span>
           {/each}
-          {#each calendar.cells as cell (cell.day)}
+          {#each calendar.cells as cell, index (cell.day)}
             {#if !cell.outside}
               <button class={['cell', 'l' + level(cell.day), { current: cell.day === focusDay && focus.records }]}
                 style:grid-row={cell.row} style:grid-column={cell.week + 1}
-                aria-label={description(cell.day)} aria-disabled={!days.has(cell.day)} tabindex={days.has(cell.day) ? 0 : -1}
-                onmouseenter={() => hovered = cell.day} onmouseleave={() => hovered = ''}
-                onfocus={() => hovered = cell.day} onblur={() => hovered = ''}
+                data-day={cell.day} aria-label={description(cell.day)}
+                aria-disabled={!days.has(cell.day)} tabindex={cell.day === firstTab ? 0 : -1}
+                onpointerenter={() => hovered = cell.day} onpointerleave={() => hovered = ""}
+                onfocus={() => keyboardDay = cell.day} onblur={() => keyboardDay = ""}
+                onkeydown={event => move(event, index)}
                 onclick={() => days.has(cell.day) && openHistory(cell.day)}></button>
             {/if}
           {/each}
         </div>
       </div>
+      <ChartTooltip width={204}>
+        {#if hovered && focus.records}
+          <div class="tip">
+            <b>{hovered}</b><strong>{fmtCompact(focus.tokens)} Token</strong>
+            <span>{fmtInt(focus.records)} 条记录 · {focus.sessions} 个会话</span>
+            {#if focus.cost != null}<span>估算费用 <b>{fmtCost(focus.cost, currency)}</b></span>{/if}
+            {#if !selected && focus.lead}
+              <span>{focus.sources > 1 ? "用量最高" : "来源"} <b>{agentName(focus.lead)}</b></span>
+            {/if}
+          </div>
+        {/if}
+      </ChartTooltip>
       <footer>
         {#if focusDay}
           <button class="detail" disabled={!focus.records} onclick={() => openHistory(focusDay)}>
@@ -150,7 +190,10 @@
   small, .legend, .grid { color: var(--muted); font-size: 12px }
   dl { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin: 12px 0 0 }
   dd { text-align: right; margin: 0; font-weight: 600; color: var(--ink) }
-  .chart { min-width: 0 }
+  .chart { min-width: 0; position: relative; }
+  .tip { display: grid; gap: 3px; }
+  .tip span { display: flex; justify-content: space-between; }
+  .tip strong { font-size: 17px; margin: 0; letter-spacing: -.02em; }
   .viewport { overflow-x: auto; padding: 3px; scrollbar-width: thin }
   .grid {
     display: grid;
@@ -161,7 +204,8 @@
   .month { white-space: nowrap }
   .weekday { grid-column: 1; align-self: center; font-size: 11px }
   .cell, i { border-radius: 3px }
-  .cell { transition: none }
+  .cell { transition: outline-color 90ms ease; }
+  .cell:enabled { min-width: 0; min-height: 0; }
   .cell[aria-disabled=true] { cursor: default }
   .cell.current, .cell:focus-visible { outline: 1.5px solid var(--ink); outline-offset: 1px }
   .cell[aria-disabled=true]:hover { outline: 1px solid var(--muted) }
@@ -180,6 +224,7 @@
   @container monitor (max-width: 900px) {
     .body { grid-template-columns: minmax(0, 1fr); gap: 8px }
     .stats { border: 0; padding: 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap }
+    .stats small { display: none; }
     dl { display: flex; margin: 0 0 0 auto; flex-wrap: wrap }
     dd { margin-right: 8px }
   }

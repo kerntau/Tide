@@ -1,14 +1,12 @@
 <script lang="ts">
   import "./monitor.css";
-  import { modelColor } from "../utils/format";
+  import HistoryModels from "./HistoryModels.svelte";
   import RequestLog from "./RequestLog.svelte";
   import AgentOverview from "./AgentOverview.svelte";
   import LiveMonitor from "./LiveMonitor.svelte";
-  import { hitRate, modelName } from "./requestLog";
   import Heatmap from "./Heatmap.svelte";
   import Trend from "./Trend.svelte";
   import {
-    agentName,
     fmtMemory,
     fmtCompact,
     fmtCost,
@@ -49,8 +47,8 @@
     navigate("requests");
   }
 
-  function openModel(name: string, source?: string | null) {
-    requestLog.filterModel(source ? name + " · " + source : name, selected, range);
+  function openModel(name: string, provider?: string | null, agent = selected) {
+    requestLog.filterModel(provider ? name + " · " + provider : name, agent, range);
     navigate("requests");
   }
 
@@ -79,17 +77,6 @@
         totalTokens(b.all) - totalTokens(a.all),
     ),
   );
-  let models = $derived.by(() => {
-    const source = selected ? snapshot.agents.find((agent) => agent.id === selected) : snapshot;
-    return (source?.models ?? [])
-      .map((m) => ({ ...m, usage: m[range] }))
-      .filter((m) => m.usage.messages > 0 || totalTokens(m.usage) > 0)
-      .sort(
-        (a, b) =>
-          totalTokens(b.usage) - totalTokens(a.usage) || a.model.localeCompare(b.model),
-      );
-  });
-  let rangeTotal = $derived(models.reduce((sum, m) => sum + totalTokens(m.usage), 0));
   let alerts = $derived(
     agents.flatMap((a) =>
       a.alerts.map((text) => ({ agent: a.name, text })),
@@ -106,7 +93,6 @@
     (row) => row.activity === "waiting",
   ).length);
   let todayTokens = $derived(totalTokens(snapshot.totals.today));
-  const ranges = [["hour", "近 1 小时"], ["today", "今日"], ["all", "全部"]] as const;
 </script>
 
 <div hidden={page === "dashboard"} class="monitor-views"
@@ -159,89 +145,7 @@
     <LiveMonitor {snapshot} {agents} {currency} {openSession} {openWindow} bind:selected={liveAgent} />
     <Trend {agents} {openMinute} agent={liveAgent} buckets={liveAgent ? agents.find((a) => a.id === liveAgent)?.trend ?? [] : snapshot.trend} />
   {:else if page === 'history'}
-    <Heatmap {snapshot} {agents} bind:selected bind:period {openHistory} />
-    <section class="panel history-models">
-      <div class="panel-head">
-        <div>
-          <h2>模型用量</h2>
-          <p class="small muted">
-            {selected ? agentName(selected) + ' · ' : ''}{models.length} {splitProviders ? "个分组" : "个模型"} · {fmtInt(rangeTotal)} Token · 按官方单价估算
-          </p>
-        </div>
-        <div class="seg" role="group" aria-label="模型用量时间范围">
-          {#each ranges as [value, label]}
-            <button class:on={range === value} aria-pressed={range === value} onclick={() => range = value}>{label}</button>
-          {/each}
-        </div>
-      </div>
-      {#if models.length > 0}
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>{splitProviders ? "模型 / 供应商" : "模型"}</th>
-                {#if !selected && agents.length > 1}<th>Agent</th>{/if}
-                <th class="num">总 Token</th>
-                <th class="num">用量记录</th>
-                <th class="num">输入</th>
-                <th class="num">输出</th>
-                <th class="num">缓存读</th>
-                <th class="num">缓存写</th>
-                <th class="num">推理</th>
-                <th class="num">命中率</th>
-                <th class="num">预估费用</th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each models as m (JSON.stringify([m.model, m.provider]))}
-                {@const total = totalTokens(m.usage)}
-                {@const share = rangeTotal ? total / rangeTotal * 100 : 0}
-                <tr>
-                  <td>
-                    <div class="model-name" title={m.model + " · 占总量 " + share.toFixed(2) + "%"}>
-                      <button class="model-link" title={"查看 " + modelName(m.model) + " 的请求"}
-                        onclick={() => openModel(m.model, m.provider)}>{modelName(m.model)}</button>
-                      {#if m.usage.cost == null && m.agents.includes("claude-desktop") && snapshot.model_hints?.[m.model]}
-                        <div class="row-sub" title="本机其他同名请求的返回型号，仅供参考，未计入费用">参考 · {modelName(snapshot.model_hints[m.model])}</div>
-                      {/if}
-                      {#if m.provider}<div class="row-sub" title={m.provider}>{m.provider}</div>{/if}
-                      <span class="bar"><i style:background={modelColor(m.model)} style:width={share + "%"}></i></span>
-                    </div>
-                  </td>
-                  {#if !selected && agents.length > 1}
-                    <td>
-                      <div class="agent-tags">
-                        {#each m.agents as id (id)}<span class="tag">{agentName(id)}</span>{/each}
-                      </div>
-                    </td>
-                  {/if}
-                  <td class="num" title={fmtInt(total)}><b>{fmtCompact(total)}</b></td>
-                  <td class="num">{fmtInt(m.usage.messages)}</td>
-                  <td class="num" title={fmtInt(m.usage.input)}>{fmtCompact(m.usage.input)}</td>
-                  <td class="num" title={fmtInt(m.usage.output)}>{fmtCompact(m.usage.output)}</td>
-                  <td class="num" title={fmtInt(m.usage.cache_read)}>{fmtCompact(m.usage.cache_read)}</td>
-                  <td class="num" title={fmtInt(m.usage.cache_write)}>{fmtCompact(m.usage.cache_write)}</td>
-                  <td class="num" title={fmtInt(m.usage.reasoning)}>{fmtCompact(m.usage.reasoning)}</td>
-                  <td class="num">{hitRate(m.usage)}</td>
-                  <td class="num">{m.usage.cost == null ? "未计价" : fmtCost(m.usage.cost, currency)}</td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-        </div>
-      {:else}
-        <div class="empty">
-          <b>{snapshot.backfill.done ? "此时段暂无模型用量" : "正在读取历史会话…"}</b>
-          {#if range !== "all"}
-            <button class="session-link" onclick={() => range = "all"}>查看全部时段</button>
-          {/if}
-        </div>
-      {/if}
-    </section>
+    <Heatmap {snapshot} {agents} {currency} bind:selected bind:period {openHistory} />
+    <HistoryModels {snapshot} {agents} {currency} {selected} {openModel} {splitProviders} bind:range />
   {/if}
 </div>
-
-<style>
-  .model-link { max-width: 100%; text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ink); font-weight: 600; }
-  .model-link:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
-</style>

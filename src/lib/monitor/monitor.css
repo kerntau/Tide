@@ -226,9 +226,6 @@
   .model-name { min-width: 170px; max-width: clamp(180px, 21vw, 370px); overflow: hidden; text-overflow: ellipsis }
   .model-name .bar { display: block; margin-top: 3px; height: 3px; background: var(--soft); border-radius: 2px; overflow: hidden }
   .model-name i { background: var(--accent); height: 100%; display: block; border-radius: inherit }
-  .agent-tags { display: flex; gap: 5px; flex-wrap: wrap; max-width: 22vw }
-  .tag { font-size: 11px; color: var(--secondary); background: var(--soft); border-radius: 5px; padding: 2px 6px }
-
   .empty, .table-wrap td.empty { padding: clamp(35px, 7vh, 72px) 20px; text-align: center; color: var(--secondary) }
   .empty b { display: block; color: var(--ink); font-size: 14px; margin-bottom: 4px }
   .empty p { font-size: 12.5px; color: var(--muted) }

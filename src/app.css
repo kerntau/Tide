@@ -600,6 +600,13 @@ body {
   --focus-ring: 2px solid light-dark(#227cb8, #65b8eb);
 }
 #app :where(main, ul, .monitor-views *) { scrollbar-width: thin; }
+#app .monitor-views label:has(> input[type="search"]:focus-visible) {
+  border-color: var(--tide);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--tide) 15%, transparent);
+}
+#app label > input[type="search"]:focus-visible, #app dialog .query > input:focus-visible {
+  outline: none;
+}
 #app :where(button, summary, select, input):focus-visible {
   outline: var(--focus-ring);
   outline-offset: 1px;
