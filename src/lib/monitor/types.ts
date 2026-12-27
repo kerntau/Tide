@@ -135,6 +135,7 @@ export type RequestRow = {
   day: string;
   turn_summary?: boolean;
   time_ms: number;
+  recorded_at?: number;
   protocol: string | null;
   agent: string;
   session: string;
@@ -155,6 +156,30 @@ export type RequestRow = {
   activity: keyof typeof activityLabels;
 };
 
+/** 与 Rust 端的筛选范围一致，时间边界按用量写入秒数计算。 */
+export type HistoryQuery = {
+  end: number; recent: boolean; since: number; until: number; day: string;
+  agent: string; model: string; session: string; issue: string; split: boolean;
+  search: string; sort: string; descending: boolean;
+};
+
+/** 明细仅传输当前页、聚合结果和至多 48 个会话分段。 */
+export type HistoryPage = {
+  count: number;
+  page: number;
+  rows: RequestRow[];
+  agents: string[];
+  models: string[];
+  issues: Record<"failed" | "timeout" | "limited" | "slow" | "unpriced", number>;
+  trace: { time: number; count: number; index: number; tokens: number; errors: number; slow: number }[];
+  totals: {
+    total: number; input: number; read: number; output: number;
+    cost: number | null; speed: number | null; burn: number | null;
+    priced: number; billable: number; first: number | null; last: number | null;
+    top: [string, number][]; byTier: [NonNullable<RequestRow["rate"]>, number, number][];
+  };
+};
+
 export type DailyUsage = {
   day: string;
   agent: string;
@@ -165,6 +190,7 @@ export type DailyUsage = {
 export type Snapshot = {
   model_hints?: Record<string, string>;
   history_count: number;
+  history_revision: number;
   daily: DailyUsage[];
   requests: RequestRow[];
   now: number;

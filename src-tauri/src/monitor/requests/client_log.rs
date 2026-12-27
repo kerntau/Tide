@@ -44,7 +44,24 @@ impl History {
         let mut cursor = 0;
         while cursor < self.pending_codex.len() {
             let row = &mut self.rows[self.pending_codex[cursor]];
+            let before = (
+                row.status,
+                row.first_ms,
+                row.sent.is_some(),
+                row.protocol.is_some(),
+            );
             row.read_client_log(&mut query).map_err(explain)?;
+            if before
+                != (
+                    row.status,
+                    row.first_ms,
+                    row.sent.is_some(),
+                    row.protocol.is_some(),
+                )
+            {
+                self.cached = None;
+                self.revision = self.revision.wrapping_add(1);
+            }
             // SQLite 日志可能延后写入。失败的请求留在队列中，下次继续补查。
             if row.end.is_some_and(|end| end < (now - 30) * 1000) {
                 self.pending_codex.swap_remove(cursor);

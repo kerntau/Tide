@@ -1,8 +1,10 @@
 //! 从 Agent 会话事件生成请求明细。上游算法与许可见 THIRD_PARTY_NOTICES.md。
 mod client_log;
 mod codex;
+mod query;
 use crate::monitor::{parsers::Event, Activity, AgentKind, Usage};
 pub(crate) use codex::CodexState;
+pub(crate) use query::{Page, Query};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -11,8 +13,8 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 /// 每条记录对应一个去重后的模型响应或独立错误事件。
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Request {
-    /// 用落盘时间归属统计周期，展示仍用请求开始时间。
-    #[serde(skip)]
+    /// 本地记录的秒级用量时间，趋势和日期筛选使用此字段。
+    #[serde(default)]
     pub(crate) recorded_at: i64,
     #[serde(default)]
     pub(crate) model: String,
@@ -186,6 +188,8 @@ pub struct DailyUsage {
 #[derive(Default)]
 pub(crate) struct History {
     rows: Vec<Request>,
+    cached: Option<query::Matches>,
+    pub(super) revision: u64,
     // 仅用于展示历史别名的旁证。存在多个返回型号时永久标为歧义。
     claude_routes: HashMap<String, Option<(String, u32)>>,
     unresolved_turns: HashSet<String>,
@@ -209,6 +213,8 @@ impl History {
             return false;
         }
         self.selected = ids;
+        self.cached = None;
+        self.revision = self.revision.wrapping_add(1);
         self.visible.clear();
         self.latest.clear();
         for index in 0..self.rows.len() {
@@ -355,6 +361,8 @@ impl History {
                 row.end = Some(end);
                 row.duration_ms = Some(duration);
                 row.speed = row.output_speed();
+                self.cached = None;
+                self.revision = self.revision.wrapping_add(1);
             }
         }
     }

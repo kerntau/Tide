@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { invoke } from "@tauri-apps/api/core";
   import "./monitor.css";
   import { modelColor } from "../utils/format";
   import RequestLog from "./RequestLog.svelte";
@@ -17,7 +16,6 @@
     type Currency,
     totalTokens,
     type Snapshot,
-    type RequestRow,
   } from "./types";
 
   type MonitorPage = "agents" | "live" | "requests" | "history";
@@ -50,8 +48,20 @@
     navigate("requests");
   }
 
-  function readHistory(start: number, end: number) {
-    return invoke<RequestRow[]>("history", { start, end });
+  function openModel(name: string, source?: string | null) {
+    requestLog.filterModel(source ? name + " · " + source : name, selected, range);
+    navigate("requests");
+  }
+
+  function openMinute(minute: number) {
+    requestLog.filterMinute(minute, liveAgent);
+    navigate("requests");
+  }
+
+  /** 快捷操作可直接定位异常或等待搜索输入。 */
+  export function inspectRequests(issue = "") {
+    requestLog.inspect(issue);
+    navigate("requests");
   }
 
   let agents = $derived(
@@ -98,7 +108,7 @@
   class:log-view={page === "requests"} class:live-view={page === "live"}
   class:agent-view={page === "agents"} class:history-view={page === "history"}>
   <section class="requests" hidden={page !== "requests"}>
-    <RequestLog {splitProviders} bind:this={requestLog} {readHistory} visible={!background && page === "requests"} {snapshot} {currency} />
+    <RequestLog {splitProviders} bind:this={requestLog} visible={!background && page === "requests"} {snapshot} {currency} />
   </section>
   {#if page === 'agents'}
     <AgentOverview {snapshot} {agents} {currency} {openSession} openAgent={(id) => openHistory('', id)} />
@@ -142,7 +152,7 @@
     </section>
 
     <LiveMonitor {snapshot} {agents} {currency} {openSession} bind:selected={liveAgent} />
-    <Trend {agents} agent={liveAgent} buckets={liveAgent ? agents.find((a) => a.id === liveAgent)?.trend ?? [] : snapshot.trend} />
+    <Trend {agents} {openMinute} agent={liveAgent} buckets={liveAgent ? agents.find((a) => a.id === liveAgent)?.trend ?? [] : snapshot.trend} />
   {:else if page === 'history'}
     <Heatmap {snapshot} {agents} bind:selected bind:period {openHistory} />
     <section class="panel history-models">
@@ -184,7 +194,8 @@
                 <tr>
                   <td>
                     <div class="model-name" title={m.model + " · 占总量 " + share.toFixed(2) + "%"}>
-                      <b>{modelName(m.model)}</b>
+                      <button class="model-link" title={"查看 " + modelName(m.model) + " 的请求"}
+                        onclick={() => openModel(m.model, m.provider)}>{modelName(m.model)}</button>
                       {#if m.usage.cost == null && m.agents.includes("claude-desktop") && snapshot.model_hints?.[m.model]}
                         <div class="row-sub" title="本机其他同名请求的返回型号，仅供参考，未计入费用">参考 · {modelName(snapshot.model_hints[m.model])}</div>
                       {/if}
@@ -224,3 +235,8 @@
     </section>
   {/if}
 </div>
+
+<style>
+  .model-link { max-width: 100%; text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ink); font-weight: 600; }
+  .model-link:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+</style>

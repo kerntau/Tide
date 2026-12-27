@@ -2,7 +2,7 @@ pub mod float_ball;
 pub mod period;
 
 use crate::models::UsagePayload;
-use crate::monitor::{AgentKind, BallSummary, Monitor, Request, Snapshot};
+use crate::monitor::{AgentKind, BallSummary, Monitor, RequestPage, RequestQuery, Snapshot};
 use crate::usage::parser::aggregate_period;
 use std::sync::{Arc, Mutex};
 use tokio::sync::RwLock;
@@ -33,25 +33,30 @@ impl AppState {
 pub(crate) async fn snapshot(
     state: tauri::State<'_, AppState>,
     agent_ids: Option<Vec<String>>,
+    view: Option<String>,
     split_providers: Option<bool>,
 ) -> Result<Snapshot, String> {
     state
         .access(move |sampler| {
             sampler.select_agents(agent_ids)?;
-            sampler.snapshot_grouped(split_providers.unwrap_or_default())
+            sampler.desktop_snapshot(
+                split_providers.unwrap_or_default(),
+                view.as_deref().unwrap_or("dashboard"),
+            )
         })
         .await
 }
 
-/// 历史明细按首次导入顺序分批读取，单次最多返回两千行。
+/// 本机完成历史筛选、排序和聚合；按需返回一页及会话定位信息。
 #[tauri::command]
 pub(crate) async fn history(
     state: tauri::State<'_, AppState>,
-    start: usize,
-    end: usize,
-) -> Result<Vec<Request>, String> {
+    query: RequestQuery,
+    page: usize,
+    anchor: Option<usize>,
+) -> Result<RequestPage, String> {
     state
-        .access(move |sampler| Ok(sampler.history(start, end)))
+        .access(move |sampler| Ok(sampler.request_page(query, page, anchor)))
         .await
 }
 

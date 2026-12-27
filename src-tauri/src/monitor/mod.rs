@@ -11,6 +11,7 @@ mod performance;
 pub mod pricing;
 mod requests;
 pub use requests::{DailyUsage, Request};
+pub(crate) use requests::{Page as RequestPage, Query as RequestQuery};
 pub mod process;
 pub mod sqlite;
 #[cfg(windows)]
@@ -234,6 +235,9 @@ pub struct Snapshot {
     pub model_hints: HashMap<String, String>,
     #[serde(default)]
     pub history_count: usize,
+    /// 请求数量不变但 HTTP 计时或展示范围改变时，明细仍需刷新。
+    #[serde(default)]
+    pub history_revision: u64,
     #[serde(default)]
     pub daily: Vec<DailyUsage>,
     pub trend: Vec<TrendBucket>,
@@ -430,6 +434,23 @@ impl Monitor {
         self.poll_live()?;
         self.scan_processes();
         Ok(self.build(now_secs(), split_providers))
+    }
+
+    /// 桌面按可见页面构建快照。请求明细由分页接口单独提供。
+    pub(crate) fn desktop_snapshot(&mut self, split: bool, view: &str) -> Result<Snapshot> {
+        self.poll_live()?;
+        self.scan_processes();
+        Ok(self.build_view(now_secs(), split, view))
+    }
+
+    /// 在同一份已去重的历史上筛选并定位一页请求。
+    pub(crate) fn request_page(
+        &mut self,
+        query: RequestQuery,
+        page: usize,
+        anchor: Option<usize>,
+    ) -> RequestPage {
+        self.requests.query(query, page, anchor)
     }
 
     // 两个窗口共享一次目录发现，间隔内只检查近期日志的尾部。悬浮球无需重建整份看板。
@@ -1108,6 +1129,15 @@ impl Monitor {
     }
 
     fn build(&self, now: i64, split_providers: bool) -> Snapshot {
+        self.build_view(now, split_providers, "full")
+    }
+
+    fn build_view(&self, now: i64, split_providers: bool, view: &str) -> Snapshot {
+        let full = view == "full";
+        let need_history = full || view == "history";
+        let need_samples = full || view == "agents";
+        let need_live = full || view == "live";
+        let need_sessions = need_live || need_samples;
         let hour_cutoff = now - HOUR_SECS;
         let active_cutoff = now - ACTIVE_SECS;
         let minute_now = minute_key(now);
@@ -1136,8 +1166,16 @@ impl Monitor {
         let mut hour_model: HashMap<(AgentKind, &str, Option<&str>), Usage> = HashMap::new();
         let mut session_usage: HashMap<(AgentKind, &str), Usage> = HashMap::new();
         let mut latest: HashMap<(AgentKind, &str), (i64, &Request)> = HashMap::new();
-        let requests = self.requests.by_key(&self.recent);
-        let mut performance = performance::summarize(&self.recent, &requests, now, split_providers);
+        let requests = if need_sessions {
+            self.requests.by_key(&self.recent)
+        } else {
+            HashMap::new()
+        };
+        let mut performance = if need_sessions {
+            performance::summarize(&self.recent, &requests, now, split_providers)
+        } else {
+            Vec::new()
+        };
         let mut minute_usage: HashMap<AgentKind, Usage> = HashMap::new();
         let mut samples: HashMap<AgentKind, BTreeMap<i64, UsageSample>> = HashMap::new();
         for event in &self.recent {
@@ -1153,16 +1191,18 @@ impl Monitor {
                     latest.insert(session, (event.ts, row));
                 }
             }
-            let point = samples
-                .entry(event.agent)
-                .or_default()
-                .entry(event.ts)
-                .or_default();
-            point.ts = event.ts;
-            point.output += event.usage.output;
-            point.input_total +=
-                event.usage.input + event.usage.cache_read + event.usage.cache_write;
-            point.cache_read += event.usage.cache_read;
+            if need_samples {
+                let point = samples
+                    .entry(event.agent)
+                    .or_default()
+                    .entry(event.ts)
+                    .or_default();
+                point.ts = event.ts;
+                point.output += event.usage.output;
+                point.input_total +=
+                    event.usage.input + event.usage.cache_read + event.usage.cache_write;
+                point.cache_read += event.usage.cache_read;
+            }
             if event.ts >= hour_cutoff {
                 if let Some(bucket) = agent_trends
                     .get_mut(&event.agent)
@@ -1284,7 +1324,7 @@ impl Monitor {
                     .unwrap_or_default()
                     .into_values()
                     .collect(),
-                trend: series,
+                trend: if need_live { series } else { Vec::new() },
                 id: kind.id().to_string(),
                 name: kind.name().to_string(),
                 parser: kind.has_usage_parser(),
@@ -1310,7 +1350,15 @@ impl Monitor {
         let mut sessions: Vec<_> = self
             .sessions
             .values()
-            .filter(|s| s.last_activity >= hour_cutoff && self.requests.includes(s.agent.id()))
+            .filter(|s| {
+                s.last_activity
+                    >= if need_sessions {
+                        hour_cutoff
+                    } else {
+                        active_cutoff
+                    }
+                    && self.requests.includes(s.agent.id())
+            })
             .collect();
         sessions.sort_by(|a, b| {
             b.last_activity
@@ -1335,11 +1383,15 @@ impl Monitor {
             };
             let pid = self.session_pid(
                 session,
-                active
-                    || matches!(
-                        activity,
-                        Activity::Waiting | Activity::Quiet | Activity::Tool | Activity::Working
-                    ),
+                need_sessions
+                    && (active
+                        || matches!(
+                            activity,
+                            Activity::Waiting
+                                | Activity::Quiet
+                                | Activity::Tool
+                                | Activity::Working
+                        )),
             );
             let key = (session.agent, session.id.as_str());
             let minute = session_usage.remove(&key).unwrap_or_default();
@@ -1395,15 +1447,24 @@ impl Monitor {
             active_sessions,
             inactive_sessions,
             performance,
-            requests: self.requests.latest(),
+            requests: if full {
+                self.requests.latest()
+            } else {
+                Vec::new()
+            },
             model_hints: if self.backfill_finished {
                 self.requests.model_hints()
             } else {
                 HashMap::new()
             },
             history_count: self.requests.len(),
-            daily: self.requests.daily(),
-            trend,
+            history_revision: self.requests.revision,
+            daily: if need_history {
+                self.requests.daily()
+            } else {
+                Vec::new()
+            },
+            trend: if need_live { trend } else { Vec::new() },
             warnings,
             backfill: BackfillInfo {
                 done: self.backfill_finished,

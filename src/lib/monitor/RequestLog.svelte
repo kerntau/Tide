@@ -1,17 +1,19 @@
 <script lang="ts">
+  import { tick } from "svelte";
+  import { invoke } from "@tauri-apps/api/core";
+  import type { HistoryPage, HistoryQuery } from "./types";
   import Icon from "./Icon.svelte";
   import Mark from "./Mark.svelte";
   import { activityLabels, agentName, fmtInt, fmtCost, fmtTime, totalTokens, type Currency, type Snapshot, type RequestRow } from "./types";
   import {
     REQUEST_LOG_COLUMNS, resolveRequestLogColumns, requestLogPinnedStart, setRequestLogColumn,
-    TOGGLEABLE_REQUEST_LOG_COLUMNS, formatChineseNumber, hitRate, hitRatio, requestTotals, failed, modelName,
-    statusText, requestModel, displayModel, providerName, modelGroup, modelRoute, feeLines, priceBand, priceRule, priceIssue, type RequestLogColumnId,
+    TOGGLEABLE_REQUEST_LOG_COLUMNS, formatChineseNumber, hitRate, failed, modelName,
+    statusText, requestModel, displayModel, providerName, modelRoute, feeLines, priceBand, priceRule, priceIssue, type RequestLogColumnId,
   } from "./requestLog";
 
-  let { snapshot: live, currency, readHistory, visible, splitProviders }: {
+  let { snapshot: live, currency, visible, splitProviders }: {
     visible: boolean;
     splitProviders: boolean;
-    readHistory: (start: number, end: number) => Promise<RequestRow[]>;
     snapshot: Snapshot;
     currency: Currency;
   } = $props();
@@ -21,12 +23,32 @@
   let snapshot = $derived(frozen ?? live);
 
   const pageSize = 50;
+  const info = {
+    failed: "包括错误、中断、重试、限流与超时",
+    slow: "请求耗时至少 30 秒，含本地估算",
+    limited: "本地限流事件或 HTTP 429",
+    timeout: "本地超时事件或 HTTP 408、504",
+    unpriced: "已记录用量，暂未匹配到官方价格",
+  };
   const labels = Object.fromEntries(REQUEST_LOG_COLUMNS.map((column) => [column.id, column.label]));
   const localDate = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "medium" });
   const sortable = new Set(["time", "total", "input", "output", "cache_read", "cache_write", "hitRate", "cost", "duration_ms", "first_ms", "speed", "status"]);
   let filter = $state("");
   let agent = $state("");
-  let errorsOnly = $state(false);
+  let issue = $state("");
+  let minute = $state(0);
+  let searchInput: HTMLInputElement;
+  let anchor = $state<number | null>(null);
+  let search = $state("");
+  const issues = [
+    ["failed", "异常"], ["slow", "慢请求"], ["limited", "限流"], ["timeout", "超时"], ["unpriced", "未计价"],
+  ] as const;
+  $effect(() => {
+    const value = filter.trim();
+    if (!value) { search = ""; return; }
+    const timer = window.setTimeout(() => { search = value; }, 130);
+    return () => window.clearTimeout(timer);
+  });
   let model = $state("");
   // 分组关闭后保留型号筛选，避免使用已经消失的供应商选项。
   $effect.pre(() => {
@@ -38,78 +60,25 @@
   let pending = $state(false);
   let historyError = $state("");
   let retry = $state(0);
-  let loaded = $state(0);
-  let archive = $state.raw<RequestRow[]>([]);
-  const cache: RequestRow[] = [];
-  let loadedOnce = false;
-  let historyCount = $derived(snapshot.history_count);
-  let needsHistory = $derived(visible && range !== "recent");
-  let rows = $derived<RequestRow[]>(!visible ? [] : range === "recent" ? snapshot.requests : archive);
-
-  // 短暂切页保留翻页体验，长期隐藏时释放前端的历史副本。原始记录仍由采集器持有。
-  $effect(() => {
-    if (needsHistory || loaded === 0) return;
-    const timer = window.setTimeout(() => {
-      cache.length = 0;
-      archive = [];
-      loadedOnce = false;
-      loaded = 0;
-    }, 30_000);
-    return () => window.clearTimeout(timer);
+  let result = $state.raw<HistoryPage | null>(null);
+  let count = $derived(result?.count ?? 0);
+  let shown = $derived(result?.rows ?? []);
+  let totals = $derived(result?.totals ?? {
+    total: 0, input: 0, read: 0, output: 0, cost: null, priced: 0, billable: 0,
+    speed: null, burn: null, first: null, last: null, top: [], byTier: [],
   });
-
-  // 分批取回导入顺序稳定的记录。切换标签可中断，重新进入时继续填充。
-  $effect(() => {
-    const end = historyCount;
-    retry;
-    if (!needsHistory) {
-      pending = false;
-      historyError = "";
-      return;
-    }
-    let cancelled = false;
-    async function load() {
-      pending = !loadedOnce && end > 0;
-      historyError = "";
-      try {
-        while (cache.length < end) {
-          const batch = await readHistory(cache.length, end);
-          if (cancelled) return;
-          if (!batch.length) throw new Error("历史记录读取中断");
-          cache.push(...batch);
-          loaded = cache.length;
-        }
-        archive = cache.slice(0, end);
-        loadedOnce = end > 0;
-      } catch (error) {
-        if (!cancelled) historyError = String(error);
-      } finally {
-        if (!cancelled) pending = false;
-      }
-    }
-    void load();
-    return () => { cancelled = true; };
-  });
-
-  // 最近请求可能补写耗时和状态，按原下标更新历史缓存。
-  $effect(() => {
-    if (!needsHistory) return;
-    let changed = false;
-    for (const row of snapshot.requests) {
-      const old = cache[row.index];
-      if (old && (old.status !== row.status || old.duration_ms !== row.duration_ms || old.sent !== row.sent || old.first_ms !== row.first_ms)) {
-        cache[row.index] = row;
-        changed = true;
-      }
-    }
-    if (changed && cache.length === historyCount) archive = cache.slice();
-  });
+  let trace = $derived(result?.trace ?? []);
+  let firstTime = $derived(totals.first == null ? "" : localDate.format(totals.first));
+  let lastTime = $derived(totals.last == null ? "" : localDate.format(totals.last));
+  let tracePeak = $derived(Math.max(1, ...trace.map((point) => point.tokens)));
+  let current = $derived(result?.page ?? 0);
+  let last = $derived(Math.max(0, Math.ceil(count / pageSize) - 1));
   let compact = $state(localStorage.getItem("tokenmonitor.density") === "compact");
   const day = new Intl.DateTimeFormat("zh-CN", { year: "2-digit", month: "2-digit", day: "2-digit" });
   let today = $derived(new Date(snapshot.now * 1000).setHours(0, 0, 0, 0));
   let todayKey = $derived(new Date(today).toLocaleDateString("sv-SE"));
-  let since = $derived(Number(range) ? (snapshot.now - Number(range)) * 1000 : 0);
-  let models = $derived([...new Set(rows.map((row) => modelGroup(row, splitProviders)).concat(model))].filter(Boolean).sort());
+  let since = $derived(Number(range) ? snapshot.now - Number(range) : minute);
+  let models = $derived([...new Set([...(result?.models ?? []), model])].filter(Boolean));
   let page = $state(0);
   let preferredSort = $state<RequestLogColumnId>("time");
   let descending = $state(true);
@@ -126,50 +95,41 @@
   let columns = $derived(resolveRequestLogColumns(overrides, tableWidth));
   let sort = $derived<RequestLogColumnId>(columns.includes(preferredSort) ? preferredSort : "time");
   let pinned = $derived(requestLogPinnedStart(columns));
-  let agents = $derived([...new Set(rows.map((r) => r.agent).concat(agent))].filter(Boolean).sort());
-  let filtering = $derived(Boolean(filter || agent || errorsOnly || model || range !== "recent"));
-  let matches = $derived.by(() => {
-    const search = filter.trim().toLowerCase();
-    const result = rows.filter((row) => {
-      if (range === "day" && row.day !== date) return false;
-      if (range === "today" && row.day !== todayKey) return false;
-      if (exactSession && row.session !== exactSession) return false;
-      if (row.time_ms < since || (model && model !== requestModel(row) && model !== modelGroup(row, splitProviders))) return false;
-      if ((agent && row.agent !== agent) || (errorsOnly && !failed(row))) return false;
-      if (!search || exactSession) return true;
-      return [modelGroup(row, splitProviders), row.display_model, row.requested, row.sent, row.actual, row.provider, providerName(row.provider), row.project, row.session, row.effort, row.protocol,
-        statusText(row), aliasHint(row), row.usage.messages && priceBand(row.rate), agentName(row.agent), fmtTime(row.time_ms / 1000), ...[row.requested, row.sent, row.actual].map(modelName)]
-        .join(" ").toLowerCase().includes(search);
-    });
-    if (sort === "time" && descending && range === "recent") return result;
-    return result.sort((a, b) => {
-      const x = sortValue(a);
-      const y = sortValue(b);
-      if (x == null || y == null) return Number(x == null) - Number(y == null);
-      return descending ? y - x || b.index - a.index : x - y || a.index - b.index;
-    });
+  let agents = $derived([...new Set([...(result?.agents ?? []), agent])].filter(Boolean));
+  let filtering = $derived(Boolean(filter || agent || issue || model || range !== "recent" || exactSession));
+  let scopeDay = $derived(range === "today" ? todayKey : range === "day" ? date : "");
+  let useRecordedTime = $derived(Boolean(minute || scopeDay));
+  // 相同查询在时钟跳动时不重发。时间窗、补写的计时和新增记录会单独使查询失效。
+  let historyCount = $derived(snapshot.history_count);
+  let query = $derived<HistoryQuery>({
+    end: historyCount, recent: range === "recent", since, until: minute ? minute + 60 : 0,
+    day: scopeDay, agent, session: exactSession, model, split: splitProviders, search, issue, sort, descending,
   });
-  let totals = $derived(requestTotals(matches, splitProviders));
-  let last = $derived(Math.max(0, Math.ceil(matches.length / pageSize) - 1));
-  let current = $derived(Math.min(page, last));
-  let shown = $derived(matches.slice(current * pageSize, (current + 1) * pageSize));
+  let revision = $derived(snapshot.history_revision);
+  $effect(() => {
+    if (!visible) return;
+    const args = { query, page, anchor };
+    revision;
+    retry;
+    let cancelled = false;
+    pending = true;
+    historyError = "";
+    void invoke<HistoryPage>("history", args).then(async (data) => {
+      if (cancelled) return;
+      result = data;
+      if (args.anchor == null) return;
+      await tick();
+      if (!cancelled) scroll.querySelector("tr.located")?.scrollIntoView({ block: "center" });
+    }).catch((error) => {
+      if (!cancelled) { historyError = String(error); result = null; }
+    }).finally(() => { if (!cancelled) pending = false; });
+    return () => { cancelled = true; };
+  });
 
   function fmtPreciseCost(cost: number | null, symbol = "$") {
     if (cost == null) return "—";
     if (cost > 0 && cost < 0.00000001) return "<" + symbol + "0.00000001";
     return symbol + cost.toFixed(8).replace(/0+$/, "").replace(/[.]$/, "");
-  }
-
-  function sortValue(row: RequestRow) {
-    switch (sort) {
-      case "cost": case "input": case "output": case "cache_write": case "cache_read":
-        return row.usage.messages ? row.usage[sort] : null;
-      case "total": return row.usage.messages ? totalTokens(row.usage) : null;
-      case "hitRate": return hitRatio(row.usage);
-      case "status": return row.status;
-      case "duration_ms": case "first_ms": case "speed": return row[sort];
-      default: return row.time_ms;
-    }
   }
 
   function changeSort(id: RequestLogColumnId) {
@@ -181,6 +141,7 @@
   /** 翻页时固定当前快照，恢复实时后返回第一页。 */
   function changePage(next: number) {
     if (next && !frozen) frozen = snapshot;
+    anchor = null;
     page = next;
     scroll.scrollTop = 0;
   }
@@ -198,21 +159,27 @@
     frozen = null;
     scroll.scrollLeft = 0;
     filter = "";
-    errorsOnly = false;
+    issue = "";
+    minute = 0;
+    search = "";
     agent = "";
     model = "";
     range = "recent";
     date = "";
     exactSession = "";
+    preferredSort = "time";
+    descending = true;
     changePage(0);
   }
 
   /** 定位指定来源的会话，清除冲突的筛选条件。 */
-  export function filterSession(id: string, source: string) {
+  export function filterSession(id: string, source: string, index: number | null = null) {
     resetFilters();
     agent = source;
-    filter = id;
     exactSession = id;
+    preferredSort = "time";
+    descending = false;
+    if (index != null) locate(index);
     range = "all";
     dialog.close();
   }
@@ -225,6 +192,36 @@
     range = day ? "day" : "all";
     preferredSort = "time";
     descending = true;
+  }
+
+  /** 从上下两条趋势定位同一自然分钟。 */
+  export function filterMinute(time: number, source: string) {
+    resetFilters();
+    range = "minute";
+    agent = source;
+    minute = time;
+    preferredSort = "time";
+    descending = true;
+  }
+
+  /** 从快捷操作打开全局搜索或最近的异常事件。 */
+  export function inspect(kind = "") {
+    resetFilters();
+    range = kind ? "3600" : "all";
+    issue = kind;
+    if (!kind) void tick().then(() => searchInput.focus());
+  }
+
+  /** 按历史分析使用的模型和供应商维度打开明细。 */
+  export function filterModel(name: string, source: string, period: string) {
+    filterDay("", source);
+    range = period === "hour" ? "3600" : period;
+    model = name;
+  }
+
+  function locate(index: number) {
+    frozen ??= snapshot;
+    anchor = index;
   }
 
   function showRequest(row: RequestRow, fees = false) {
@@ -248,6 +245,19 @@
     localStorage.setItem("tokenmonitor.columns", JSON.stringify(next));
   }
 
+  function traceRange(start: number, end: number) {
+    const startDate = new Date(start);
+    const endDate = new Date(end);
+    const format = (value: number) => fmtTime(value / 1000).slice(0, 5);
+    const minutes = Math.floor((end - start) / 60_000);
+    if (startDate.toDateString() !== endDate.toDateString()) {
+      return [startDate, endDate].map(d => (d.getMonth() + 1) + "月" + d.getDate() + "日 " + format(d.getTime())).join(" – ");
+    }
+    if (!minutes) return fmtTime(start / 1000) + " · " + duration(end - start, false);
+    const hours = Math.floor(minutes / 60);
+    return format(start) + " – " + format(end) + " · " + (hours ? hours + " 小时 " : "") + (minutes % 60 ? minutes % 60 + " 分" : "");
+  }
+
   function duration(ms: number | null, estimated: boolean) {
     if (ms == null) return "—";
     const value = ms < 1000 ? ms + " ms" : Number((ms / 1000).toFixed(ms >= 10000 ? 0 : 1)) + " 秒";
@@ -260,7 +270,7 @@
   <div class="panel readings summary">
     <div>
       <span>{filtering ? '匹配记录' : '最近记录'}</span>
-      <strong>{fmtInt(matches.length)}<small>条</small></strong>
+      <strong>{fmtInt(count)}<small>条</small></strong>
     </div>
     <div title={fmtInt(totals.total) + ' Token'}>
       <span>Token 用量</span>
@@ -284,8 +294,8 @@
         <small>按模型官方单价估算，不含订阅和渠道优惠。</small>
         {#if totals.byTier.length}
           <div class="section-title">计费档位</div>
-          {#each totals.byTier as [band, item]}
-            <div><span>{band} <small>· {fmtInt(item.count)} 条</small></span><b>{fmtCost(item.cost, currency)}</b></div>
+          {#each totals.byTier as [bandRate, bandCount, bandCost]}
+            <div><span>{priceBand(bandRate)} <small>· {fmtInt(bandCount)} 条</small></span><b>{fmtCost(bandCost, currency)}</b></div>
           {/each}
           <div class="section-title">模型费用</div>
         {/if}
@@ -298,9 +308,9 @@
   <div class="toolbar" class:dated={range === "day"}>
     <label class="search">
       <Icon name="search" size={16} />
-      <input type="search" aria-label="搜索请求" placeholder="搜索模型、供应商、项目或会话" bind:value={filter} oninput={() => { exactSession = ''; changePage(0) }} />
+      <input bind:this={searchInput} type="search" aria-label="搜索请求" placeholder="搜索模型、供应商、项目或会话" bind:value={filter} oninput={() => changePage(0)} />
     </label>
-    <select class="agent-filter" aria-label="筛选 Agent" bind:value={agent} onchange={() => changePage(0)}>
+    <select class="agent-filter" aria-label="筛选 Agent" bind:value={agent} onchange={() => { exactSession = ""; model = ""; changePage(0); }}>
       <option value="">全部 Agent</option>
       {#each agents as id}<option value={id}>{agentName(id)}</option>{/each}
     </select>
@@ -309,9 +319,11 @@
       {#each models as name}<option value={name}>{modelName(name)}</option>{/each}
     </select>
     <select class="range-filter" aria-label="筛选记录时间范围" bind:value={range} onchange={(event) => {
+      if (event.currentTarget.value !== "minute") minute = 0;
       if (event.currentTarget.value === 'day' && !date) date = todayKey
       changePage(0)
     }}>
+      {#if minute}<option value="minute">{fmtTime(minute).slice(0, 5)} 计入</option>{/if}
       <option value="recent">最近 500 条</option>
       <option value="all">全部历史</option>
       <option value="day">指定日期</option>
@@ -322,8 +334,6 @@
     {#if range === 'day'}
       <input class="date" type="date" max={todayKey} aria-label="选择用量日期" bind:value={date} onchange={() => changePage(0)} />
     {/if}
-    <label class="check"><input type="checkbox" bind:checked={errorsOnly} onchange={() => changePage(0)} />仅异常</label>
-    {#if filtering}<button class="link" onclick={resetFilters}>清除筛选</button>{/if}
     <div class="presentation">
       <button class="density" aria-pressed={compact} onclick={() => {
         compact = !compact
@@ -339,12 +349,50 @@
       {/each}
     </div>
   </div>
+  <div class="diagnostics" role="group" aria-label="按记录状态筛选">
+    <button aria-pressed={!issue} onclick={() => { issue = ""; changePage(0); }}>全部状态</button>
+    {#each issues as [key, label]}
+      {@const amount = result?.issues[key] ?? 0}
+      {#if amount || issue === key || key === "failed" || key === "slow"}
+        <button class={key} aria-pressed={issue === key} title={info[key]} disabled={!amount && issue !== key}
+          onclick={() => { issue = issue === key ? "" : key; changePage(0); }}>
+          {label} <b>{fmtInt(amount)}</b>
+        </button>
+      {/if}
+    {/each}
+    {#if filtering}<button class="clear" onclick={resetFilters}><Icon name="close" size={13} />清除筛选</button>{/if}
+  </div>
+  {#if exactSession}
+    <div class="trace panel" data-agent={agent}>
+      <div class="scope">
+        <b>{agentName(agent)} · 会话追溯</b>
+        {#if firstTime && lastTime}
+          <span title={firstTime + " – " + lastTime}>{traceRange(totals.first!, totals.last!)}</span>
+        {/if}
+      </div>
+      {#if trace.length}
+        <div class="segments" role="group" aria-label="按顺序排列的请求用量，选择分段定位明细">
+          {#each trace as point}
+            {@const description = localDate.format(point.time) + " · " + point.count + " 条 · " + fmtInt(point.tokens) + " Token"
+              + (point.errors ? " · " + point.errors + " 条异常" : "") + (point.slow ? " · " + point.slow + " 条慢请求" : "")}
+            <button aria-label={description} title={description} aria-pressed={anchor === point.index}
+              onclick={() => locate(point.index)} class:bad={point.errors > 0} class:delayed={point.slow > 0 && !point.errors}>
+              <i style:height={Math.max(9, 100 * point.tokens / tracePeak) + "%"}></i>
+            </button>
+          {/each}
+        </div>
+        <div class="scope trace-summary">
+          <span>输出 <b>{formatChineseNumber(totals.output)}</b></span>
+          <span>缓存命中 <b>{hitRate({ input: totals.input - totals.read, cache_read: totals.read, cache_write: 0 })}</b></span>
+        </div>
+      {/if}
+      <button class="icon leave" aria-label="退出会话追溯" title="退出会话追溯" onclick={resetFilters}><Icon name="close" size={15} /></button>
+    </div>
+  {/if}
   {#if historyError}
     <div class="banner" role="alert">历史记录读取失败 · {historyError} <button class="link" onclick={() => retry++}>重试</button></div>
-  {:else if pending}
-    <div class="loading" role="status">正在载入历史记录　{fmtInt(loaded)} / {fmtInt(historyCount)}</div>
   {/if}
-  <div class="scroll" bind:this={scroll} bind:clientWidth={tableWidth} role="region" aria-label="请求表格">
+  <div class="scroll" aria-busy={pending} bind:this={scroll} bind:clientWidth={tableWidth} role="region" aria-label="请求表格">
     <table aria-label="本地请求">
       <thead><tr>
         {#each columns as id (id)}
@@ -352,7 +400,7 @@
             aria-sort={sort === id ? (descending ? 'descending' : 'ascending') : undefined}>
             {#if sortable.has(id)}
               <button onclick={() => changeSort(id)} title={'按' + labels[id] + '排序'}>
-                {labels[id]}{#if sort === id}<span class="direction">{descending ? '↓' : '↑'}</span>{/if}
+                {id === "time" && useRecordedTime ? "计入时间" : labels[id]}{#if sort === id}<span class="direction">{descending ? '↓' : '↑'}</span>{/if}
               </button>
             {:else}{labels[id]}{/if}
           </th>
@@ -360,14 +408,15 @@
       </tr></thead>
       <tbody>
         {#each shown as row (row.index)}
-          <tr class={{ problem: failed(row) }}>
+          <tr class={{ problem: failed(row), located: row.index === anchor }}>
             {#each columns as id (id)}
               <td class={['col-' + id, { pinned: pinned.includes(id) }]}>
                 {#if id === 'time'}
-                  <button class="open" onclick={() => showRequest(row)} title={localDate.format(row.time_ms) + ' · 查看请求详情'}>
+                  {@const displayTime = useRecordedTime && row.recorded_at ? row.recorded_at * 1000 : row.time_ms}
+                  <button class="open" onclick={() => showRequest(row)} title={"请求时间 " + localDate.format(row.time_ms) + (row.recorded_at ? " · 计入时间 " + localDate.format(row.recorded_at * 1000) : "")}>
                     {#if !columns.includes('status')}<span class={['result', { failed: failed(row) }]} title={statusText(row)}></span>{/if}
-                    {fmtTime(row.time_ms / 1000)}
-                    {#if row.time_ms < today && (!compact || range !== 'recent')}<small>{day.format(row.time_ms)}</small>{/if}
+                    {fmtTime(displayTime / 1000)}
+                    {#if displayTime < today && (!compact || range !== 'recent')}<small>{day.format(displayTime)}</small>{/if}
                   </button>
                 {:else if id === 'app'}
                   <div class="agent" title={agentName(row.agent)}><Mark id={row.agent} name={agentName(row.agent)} /><span>{agentName(row.agent)}</span></div>
@@ -412,8 +461,8 @@
                     </button>
                   {:else}—{/if}
                 {:else if id === 'duration_ms' || id === 'first_ms'}
-                  <span class={{ slow: id === 'duration_ms' && (row.duration_ms ?? 0) >= 10000,
-                    fast: id === 'duration_ms' && row.duration_ms != null && row.duration_ms < 10000 }}
+                  <span class={{ slow: id === 'duration_ms' && (row.duration_ms ?? 0) >= 30000,
+                    fast: id === 'duration_ms' && row.duration_ms != null && row.duration_ms < 30000 }}
                     title={row[id] == null ? '' : row[id] + ' ms'}>{duration(row[id], row.estimated)}</span>
                 {:else if id === 'speed'}
                   <span title={row.first_ms == null || (row.estimated && row.usage.reasoning > 0) ? '含等待时间的平均生成速度' : '按输出 Token 和首字后时长计算'}>{row.speed == null ? '—' : (row.estimated ? '≈' : '') + Math.round(row.speed) + ' tok/s'}</span>
@@ -426,7 +475,7 @@
             {/each}
           </tr>
         {:else}
-          <tr><td colspan={columns.length} class="empty">{pending ? '正在读取本地历史…' : rows.length ? '没有符合筛选条件的请求' : '等待本地会话写入用量记录'}
+          <tr><td colspan={columns.length} class="empty">{pending ? '正在读取本地历史…' : historyCount ? '没有符合筛选条件的请求' : '等待本地会话写入用量记录'}
             {#if filtering && !pending}<button class="link" onclick={resetFilters}>清除筛选</button>{/if}</td></tr>
         {/each}
       </tbody>
@@ -437,7 +486,7 @@
     <button class="link" aria-pressed={!!frozen} onclick={togglePause}>
       {frozen ? fmtTime(frozen.now) + " 已暂停 · 恢复实时" : "暂停刷新"}
     </button>
-    <span>{matches.length ? current * pageSize + 1 : 0}–{current * pageSize + shown.length} / {matches.length} 条</span>
+    <span>{count ? fmtInt(current * pageSize + 1) : 0}–{fmtInt(current * pageSize + shown.length)} / {fmtInt(count)} 条</span>
     <button class="step" aria-label="上一页" disabled={current === 0} onclick={() => changePage(current - 1)}><Icon name="left" size={15} /></button>
     <label class="jump"><input type="number" min="1" max={last + 1} value={current + 1} aria-label="跳至页码"
       onchange={({ currentTarget }) => {
@@ -453,6 +502,9 @@
   {#if selected}
     <header>
       <h2>{selected.turn_summary ? '轮次用量汇总' : '请求详情'}</h2>
+      {#if selected.session}
+        <button class="follow" onclick={() => filterSession(selected!.session, selected!.agent, selected!.index)}>追溯会话<Icon name="right" size={14} /></button>
+      {/if}
       <button class="icon" aria-label="关闭" onclick={() => dialog.close()}><Icon name="close" /></button>
     </header>
     <div class="identity">
@@ -462,8 +514,11 @@
     </div>
     <dl>
       {#if selected.turn_summary}<dt>记录来源</dt><dd>Claude Desktop · 按轮次与模型汇总</dd>{/if}
+      {#if selected.recorded_at && Math.floor(selected.time_ms / 1000) !== selected.recorded_at}
+        <dt>计入时间</dt><dd>{localDate.format(selected.recorded_at * 1000)}</dd>
+      {/if}
       <dt>项目</dt><dd>{selected.project ?? '—'}</dd>
-      <dt>会话</dt><dd><button class="link" title="筛选该会话的请求" onclick={() => filterSession(selected!.session, selected!.agent)}>{selected.session}</button></dd>
+      <dt>会话</dt><dd><button class="link" title="筛选该会话的请求" onclick={() => filterSession(selected!.session, selected!.agent, selected!.index)}>{selected.session}</button></dd>
       <dt>供应商</dt><dd>{providerName(selected.provider) ?? '—'}</dd>
       {#if selected.display_model}<dt>客户端型号</dt><dd>{selected.display_model}</dd>{/if}
       {#if selected.protocol}<dt>请求协议</dt><dd>{selected.protocol}</dd>{/if}
@@ -534,6 +589,31 @@
 
 <style>
   .ledger { display: flex; flex-direction: column; min-width: 0; height: 100%; font-size: 13px }
+  .diagnostics, .diagnostics button, .trace, .segments, .follow { display: flex; align-items: center }
+  .diagnostics { flex-shrink: 0; gap: 4px; padding: 0 0 9px; color: var(--secondary); font-size: 12px; white-space: nowrap; overflow-x: auto }
+  .diagnostics button, .follow { gap: 6px; padding: 4px 8px; font-weight: 500; border-radius: 6px; transition: background-color .14s, color .14s }
+  .diagnostics b { font-size: 11px; font-weight: 600; color: var(--secondary) }
+  .diagnostics button:disabled { color: var(--secondary); cursor: default }
+  .diagnostics button:disabled b { color: var(--muted) }
+  .diagnostics button:enabled:hover { color: var(--ink); background: var(--soft) }
+  .diagnostics button[aria-pressed="true"], .follow { background: var(--wash); color: var(--accent) }
+  .diagnostics button[aria-pressed="false"]:not(:hover) { color: var(--secondary) }
+  .diagnostics button[aria-pressed="true"] b { color: inherit }
+  .diagnostics .clear, .follow, .leave { margin-left: auto }
+  .follow:hover { background: color-mix(in srgb, var(--accent) 18%, var(--paper)) }
+  .trace { gap: 18px; flex-shrink: 0; margin: 0 0 9px; padding: 9px 12px; font-size: 12px }
+  .scope { display: grid; gap: 3px; color: var(--secondary); white-space: nowrap }
+  .scope b { font-weight: 600; color: var(--ink) }
+  .trace-summary { font-size: 11px; text-align: right }
+  .segments { flex: 1; height: 37px; justify-content: center }
+  .segments button { display: flex; align-items: end; justify-content: center; flex: 1; max-width: 32px; height: 100%; padding: 1px; border-radius: 4px; color: var(--agent-color, var(--accent)) }
+  .segments i { display: block; width: 100%; background: currentColor; opacity: .7; border-radius: 2px }
+  .segments .bad { color: var(--red) }
+  .segments .delayed { color: var(--amber, #ba7918) }
+  .segments button:is(:hover, [aria-pressed="true"]) { background: var(--wash); box-shadow: 0 1px var(--accent) }
+  .segments button:is(:hover, [aria-pressed="true"]) i { opacity: 1 }
+  tr.located td { background: color-mix(in srgb, var(--accent) 9%, var(--paper)) }
+  tr.located td:first-child { box-shadow: inset 3px 0 var(--accent) }
   .summary { --number: clamp(17px, 1.4vw, 21px); flex-shrink: 0 }
   .summary .spend button { width: 100% }
   .spend button { text-align: left; anchor-name: --spend }
@@ -544,7 +624,6 @@
   .presentation { margin-left: auto; display: flex; gap: 8px; white-space: nowrap }
   .search, select, .date, .picker, .step, .density, .jump input { background: var(--paper); border: 1px solid var(--line); border-radius: var(--tabbar-radius); padding: 0 10px; font: inherit; cursor: var(--cursor-action); color: var(--secondary); height: 29px }
   .jump input { width: 62px; padding: 0 5px; text-align: center; height: 28px }
-  .loading { padding-bottom: 8px; color: var(--accent) }
   select { text-overflow: ellipsis }
   .model-filter { width: clamp(124px, 13vw, 200px) }
   .agent-filter { width: clamp(118px, 11vw, 164px) }
@@ -672,6 +751,10 @@
     .dated .search { flex-basis: 210px }
   }
   @container monitor (max-width: 885px) {
+    .diagnostics { gap: 1px }
+    .diagnostics button { padding-inline: 6px }
+    .trace { gap: 9px }
+    .trace-summary { display: none }
     .summary { --number: 17px }
     table { --time-width: 83px }
     .agent { max-width: 114px; gap: 5px; overflow: hidden }

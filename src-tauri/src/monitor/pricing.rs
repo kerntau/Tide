@@ -66,6 +66,26 @@ pub(crate) struct Rate {
 }
 
 impl Rate {
+    /// 按服务和计费档位合并金额，带阈值的短上下文与普通标准价分开显示。
+    pub(super) fn band_key(self) -> (u8, u8, bool) {
+        (
+            self.tier as u8,
+            self.service as u8,
+            self.tier == Tier::Standard && self.threshold.is_some(),
+        )
+    }
+
+    /// 对应请求明细的中文搜索词。
+    pub(super) fn band_label(self) -> &'static str {
+        match self.tier {
+            Tier::Long => "长上下文",
+            Tier::Peak => "高峰时段",
+            Tier::OffPeak => "空闲时段",
+            Tier::Standard if self.threshold.is_some() => "短上下文",
+            Tier::Standard => "标准",
+        }
+    }
+
     fn base(input: f64, output: f64, read: f64) -> Self {
         // 自动缓存没有单列写价时，发生写入的未命中输入只按普通输入计一次。
         Self {

@@ -4,7 +4,7 @@
   import { throughputStacks } from "./agentOverview";
   import { agentName, fmtTime } from "./types";
 
-  let { buckets, agents, agent }: { buckets: TrendBucket[]; agents: AgentSnapshot[]; agent: string; } = $props();
+  let { buckets, agents, agent, openMinute }: { openMinute?: (minute: number) => void; buckets: TrendBucket[]; agents: AgentSnapshot[]; agent: string; } = $props();
   const stacks = $derived(agent ? null : throughputStacks(buckets, agents));
   const sources = $derived(stacks?.sources ?? []);
 
@@ -61,6 +61,23 @@
   // 会话数是每分钟的离散计数。每一段覆盖对应柱子的完整宽度。
   const linePath = $derived(bars.map((b, i) =>
     (i ? "V" : "M" + left + " ") + b.cy + "H" + (b.x + step)).join(""));
+  function chooseMinute(event: MouseEvent) {
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const slot = Math.floor((event.clientX - rect.left) * bars.length / rect.width);
+    hover = Math.max(0, Math.min(slot, bars.length - 1));
+  }
+
+  function moveMinute(event: KeyboardEvent) {
+    const index = hover ?? bars.length - 1;
+    if (event.key === "ArrowRight") hover = Math.min(bars.length - 1, index + 1);
+    else if (event.key === "ArrowLeft") hover = Math.max(0, index - 1);
+    else if (event.key === "Home") hover = 0;
+    else if (event.key === "End") hover = bars.length - 1;
+    else if (event.key === "Escape") hover = null;
+    else return;
+    event.preventDefault();
+  }
+
   const ticks = $derived(
     [0, 1, 2, 3].map((i) => {
       const idx = Math.min(buckets.length - 1, Math.round((i * (buckets.length - 1)) / 3));
@@ -120,14 +137,18 @@
           <line x1={focus.cx} y1={top} x2={focus.cx} y2={sessionBase} class="guide" />
           <circle cx={focus.cx} cy={focus.cy} r="3.5" />
         {/if}
-        {#each bars as b, i}
-          <rect role="presentation" x={b.x} y={top - 4} width={step} height={sessionBase - top + 8}
-            fill="transparent" onmouseenter={() => hover = i} onmouseleave={() => hover = null} />
-        {/each}
         {#each ticks as t}
           <text x={t.x} y={H - 8} text-anchor="middle">{t.label}</text>
         {/each}
       </svg>
+      <button class="probe" aria-label={focus ? fmtTime(focus.minute).slice(0, 5) + " · " + focus.throughput.toFixed(1) + " tok/s，查看请求" : "左右键选择分钟，回车查看请求"}
+        style:left={left + "px"} style:right={right + "px"} style:top={top - 4 + "px"} style:bottom={H - sessionBase - 4 + "px"}
+        onfocus={() => hover ??= bars.length - 1} onblur={() => hover = null}
+        onmousemove={chooseMinute} onmouseleave={() => hover = null}
+        onkeydown={moveMinute} onclick={(event) => {
+          if (event.detail) chooseMinute(event);
+          if (focus) openMinute?.(focus.minute);
+        }}></button>
       <ChartTooltip width={204}>
         {#if focus}
           <div class="tip">
@@ -142,6 +163,7 @@
               {/each}
             {/if}
             <div>活跃会话 <b>{focus.sessions}</b></div>
+            {#if openMinute}<small>点击查看这一分钟的请求</small>{/if}
           </div>
         {/if}
       </ChartTooltip>
@@ -156,6 +178,8 @@
     flex-direction: column;
     flex: 1 0 clamp(212px, 32vh, 340px);
   }
+  .probe { position: absolute; padding: 0; border: none; background: transparent; cursor: pointer }
+  .tip small { display: block; margin-top: 6px; font-size: 11px; color: var(--muted) }
   .plot { position: relative; flex: 1; min-height: 138px; margin: 0 var(--pad) 8px }
   .trend-panel .empty { flex: 1; display: grid; place-items: center; padding: 12px }
   .trend-panel .panel-head { gap: 5px 16px }

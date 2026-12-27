@@ -110,6 +110,7 @@
         );
       }
       page = next;
+      refresh();
     }
     viewport.scrollTop = 0;
   }
@@ -183,16 +184,17 @@
   function refresh() {
     if (sampling || applying) return;
     const grouping = splitProviders;
-    sampling = invoke<Snapshot>("snapshot", { agentIds: selected, splitProviders: grouping })
+    const view = page;
+    sampling = invoke<Snapshot>("snapshot", { agentIds: selected, splitProviders: grouping, view })
       .then((result) => {
-        if (grouping !== splitProviders) return;
+        if (grouping !== splitProviders || view !== page) return;
         sample = result;
         sampleError = "";
       })
       .catch((error) => { sampleError = "采样失败，" + String(error); })
       .finally(() => {
         sampling = undefined;
-        if (grouping !== splitProviders) refresh();
+        if (grouping !== splitProviders || view !== page) refresh();
       });
   }
 
@@ -203,7 +205,7 @@
     try {
       // 等待上一次采样完成，避免旧范围的响应覆盖新数据。
       await sampling;
-      const result = await invoke<Snapshot>("snapshot", { agentIds: ids, splitProviders });
+      const result = await invoke<Snapshot>("snapshot", { agentIds: ids, splitProviders, view: page });
       if (ids) localStorage.setItem(selectionKey, saved);
       else localStorage.removeItem(selectionKey);
       selected = ids;
@@ -213,7 +215,7 @@
       viewport.scrollTop = 0;
     } catch (error) {
       // 用户取消或重试前，先让各窗口回到上次保存的范围。
-      sample = await invoke<Snapshot>("snapshot", { agentIds: selected, splitProviders });
+      sample = await invoke<Snapshot>("snapshot", { agentIds: selected, splitProviders, view: page });
       throw error;
     } finally {
       applying = false;
