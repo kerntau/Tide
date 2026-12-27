@@ -58,7 +58,7 @@ pub(super) fn summarize(
     let mut groups = BTreeMap::new();
     let baseline_minutes = (ALERT_WINDOW_SECS - ACTIVE_SECS) as f64 / 60.0;
     for event in events {
-        if event.ts < now - ALERT_WINDOW_SECS || event.ts > now {
+        if event.ts <= now - ALERT_WINDOW_SECS || event.ts > now {
             continue;
         }
         let data = &event.telemetry;
@@ -77,7 +77,7 @@ pub(super) fn summarize(
             provider: provider.map(str::to_owned),
             ..Default::default()
         });
-        if event.ts >= now - ACTIVE_SECS {
+        if event.ts > now - ACTIVE_SECS {
             row.throughput += event.usage.output as f64 / ACTIVE_SECS as f64;
             row.cost_per_minute = crate::monitor::add_cost(row.cost_per_minute, event.usage.cost);
         } else {
@@ -104,8 +104,9 @@ pub(super) fn summarize(
         row.errors += usize::from(event.error || outcome == Some(false));
         row.slow += usize::from(latency.is_some_and(|ms| ms >= SLOW_MS));
         row.retries += usize::from(data.activity == Activity::Retry);
-        row.limited += usize::from(data.activity == Activity::Limited);
-        row.timeouts += usize::from(data.activity == Activity::Timeout);
+        row.limited += usize::from(data.activity == Activity::Limited || status == Some(429));
+        row.timeouts +=
+            usize::from(data.activity == Activity::Timeout || matches!(status, Some(408 | 504)));
     }
     let mut rows: Vec<_> = groups.into_values().collect();
     // 同渠道同模型的前九分钟作为基线，排除冷启动和低额波动。

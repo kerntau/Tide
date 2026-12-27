@@ -4,6 +4,8 @@ use std::collections::HashMap;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::{Duration, Instant};
 use windows_sys::Wdk::Storage::FileSystem::{
     FileProcessIdsUsingFileInformation, NtQueryInformationFile,
 };
@@ -117,6 +119,64 @@ pub(crate) fn connection_counts() -> Option<HashMap<u32, usize>> {
         }
     }
     Some(counts)
+}
+
+type Owners = HashMap<PathBuf, Vec<u32>>;
+
+/// Windows 查询句柄要跨进程遍历，放到单个短任务中，避免阻塞日志增量读取。
+#[derive(Default)]
+pub(super) struct LogOwners {
+    cache: Owners,
+    pending: Option<Receiver<Owners>>,
+    last: Option<Instant>,
+}
+
+impl LogOwners {
+    pub(super) fn refresh<'a>(&mut self, paths: impl Iterator<Item = &'a PathBuf>) {
+        if let Some(rx) = &self.pending {
+            match rx.try_recv() {
+                Ok(owners) => self.cache = owners,
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => self.cache.clear(),
+            }
+            self.pending = None;
+        }
+        if self
+            .last
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(3))
+        {
+            return;
+        }
+        let files: Vec<_> = paths.cloned().collect();
+        if files.is_empty() {
+            self.cache.clear();
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        if self
+            .last
+            .is_some_and(|t| t.elapsed() > Duration::from_secs(6))
+        {
+            self.cache.clear();
+        }
+        self.last = Some(Instant::now());
+        self.pending = Some(rx);
+        std::thread::spawn(move || {
+            let owners = files
+                .into_iter()
+                .map(|path| {
+                    let ids = log_owners(&path);
+                    (path, ids)
+                })
+                .collect();
+            // 退出或更换采集器后接收端可能已经释放。
+            let _ = tx.send(owners);
+        });
+    }
+
+    pub(super) fn get(&self, path: &Path) -> Option<&[u32]> {
+        self.cache.get(path).map(Vec::as_slice)
+    }
 }
 
 /// 返回当前持有文件句柄的进程。文件系统不支持查询或列表溢出时放弃关联。

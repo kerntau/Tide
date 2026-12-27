@@ -279,8 +279,12 @@ fn summarize<'a>(rows: impl Iterator<Item = &'a Request>, split: bool) -> Summar
             item.2 += cost;
         }
     }
-    out.burn = (elapsed > 0).then(|| timed as f64 * 60_000.0 / elapsed as f64);
-    out.speed = (generation > 0.0).then(|| output as f64 / generation);
+    if elapsed > 0 {
+        out.burn = Some(timed as f64 * 60_000.0 / elapsed as f64);
+    }
+    if generation > 0.0 {
+        out.speed = Some(output as f64 / generation);
+    }
     out.by_tier = tiers.into_values().collect();
     out.by_tier.sort_by(|a, b| {
         b.2.total_cmp(&a.2)

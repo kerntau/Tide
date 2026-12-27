@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick, untrack } from "svelte";
+  import { onMount, tick } from "svelte";
   import Toggle from "./lib/components/Toggle.svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -181,14 +181,14 @@
     refresh();
   }
 
-  function refresh() {
+  function refresh(incremental = false) {
     if (sampling || applying) return;
     const grouping = splitProviders;
     const view = page;
-    sampling = invoke<Snapshot>("snapshot", { agentIds: selected, splitProviders: grouping, view })
+    sampling = invoke<Snapshot | null>("snapshot", { agentIds: selected, splitProviders: grouping, view, incremental })
       .then((result) => {
         if (grouping !== splitProviders || view !== page) return;
-        sample = result;
+        if (result) sample = result;
         sampleError = "";
       })
       .catch((error) => { sampleError = "采样失败，" + String(error); })
@@ -222,6 +222,9 @@
     }
   }
 
+  let samplingInterval = $derived(!sample?.backfill.done ? 140
+    : !sample.totals.sessions ? 900 : page === "dashboard" || page === "history" ? 480 : 240);
+
   // 隐藏时由悬浮球驱动增量采样。两个窗口都不显示时只低频追平会话，恢复时立即刷新。
   $effect(() => {
     if (background) {
@@ -237,15 +240,18 @@
       }, 15_000);
       return () => window.clearInterval(idle);
     }
-    untrack(refresh);
-    const timer = window.setInterval(refresh, 1000);
+    // 正在写入时优先显示新事件。采样器在同一秒内没有变化时只返回空响应。
+    const timer = window.setInterval(() => refresh(true), samplingInterval);
     return () => window.clearInterval(timer);
   });
 
   onMount(() => {
     type Action = "agents" | "ball" | "update" | "shown" | "hidden" | "close" | "quit" | "quit-hidden";
     const unlisten = getCurrentWindow().listen<Action>("tide-tray", ({ payload }) => {
-      if (payload === "shown" || payload === "hidden") background = payload === "hidden";
+      if (payload === "shown" || payload === "hidden") {
+        background = payload === "hidden";
+        if (!background) refresh();
+      }
       else if (payload === "update") void updates.open();
       else if (payload === "agents") navigate("agents");
       else if (payload === "ball") void toggleBall(!ball);
@@ -372,7 +378,7 @@
       <div class="loading" role="alert">
         <strong>暂时无法读取本地会话</strong>
         <p>{sampleError}</p>
-        <button onclick={refresh}>重新读取</button>
+        <button onclick={() => refresh()}>重新读取</button>
       </div>
     {/if}
   </main>

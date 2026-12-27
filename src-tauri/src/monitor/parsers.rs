@@ -241,6 +241,7 @@ pub struct Event {
 pub struct ParseState {
     pub(crate) codex: CodexState,
     codex_service: Service,
+    context_at_ms: i64,
     pub(crate) context: Option<crate::monitor::ContextUsage>,
     // Desktop 的 Code 模式与命令行共用项目日志，只有部分行带入口标记。
     pub(crate) claude_source: Option<AgentKind>,
@@ -750,6 +751,7 @@ fn parse_codex(
             if let Some(id) = payload.and_then(|p| p.get("id")).and_then(Value::as_str) {
                 if state.session_id.as_deref() != Some(id) {
                     state.context = None;
+                    state.context_at_ms = 0;
                 }
                 state.session_id = Some(id.to_string());
             }
@@ -775,6 +777,16 @@ fn parse_codex(
         "token_usage_record" => {
             let payload = payload?;
             if let Some(session) = payload.get("session_id").and_then(Value::as_str) {
+                if state
+                    .session_id
+                    .as_deref()
+                    .is_some_and(|current| current != session)
+                {
+                    state.context = None;
+                    state.context_at_ms = 0;
+                    state.model_hint = None;
+                    state.codex = Default::default();
+                }
                 state.session_id = Some(session.to_string());
             }
             let model = label(&payload["response"]["model"])
@@ -787,19 +799,33 @@ fn parse_codex(
                 .get("response_id")
                 .and_then(Value::as_str)
                 .unwrap_or("");
+            let usage_value = payload.get("usage")?;
+            let (usage, long_write) = CodexState::response_usage(usage_value);
+            let sid = session_of(state, session_fallback);
             let dedupe = if !response_id.is_empty() {
                 response_id.to_string()
             } else if let Some(ordinal) = value.get("ordinal").and_then(Value::as_u64) {
                 format!("ordinal:{ordinal}")
             } else {
-                format!("{ts}:{model}")
+                // 无响应 ID 时不能只用秒和型号，同秒可能有多次不同的响应。
+                let at =
+                    super::requests::millis(&value["timestamp"]).unwrap_or(ts.saturating_mul(1000));
+                format!(
+                    "{at}:{model}:{}:{}:{}:{}:{}:{}",
+                    payload["turn_id"],
+                    usage.input,
+                    usage.output,
+                    usage.cache_read,
+                    usage.cache_write,
+                    usage.reasoning
+                )
             };
-            if !state.seen.insert(hash_id(&dedupe)) {
+            let key = hash_id(&format!("codex:{sid}:{dedupe}"));
+            if !state.seen.insert(key) {
+                // 重放旧行时仍须配对紧随其后的 token_count，避免把镜像记录算成新响应。
+                state.codex.confirm_record();
                 return None;
             }
-            let usage_value = payload.get("usage")?;
-            let (usage, long_write) = CodexState::response_usage(usage_value);
-            let sid = session_of(state, session_fallback);
             let mut out = event(
                 ts,
                 AgentKind::Codex,
@@ -832,20 +858,28 @@ fn parse_codex(
             out.latency_ms = payload["duration_ms"].as_u64();
             out.telemetry.first_token_ms = payload["time_to_first_token_ms"].as_u64();
             state.model_hint = Some(model);
-            out.key = Some(hash_id(&format!("codex:{sid}:{dedupe}")));
+            out.key = Some(key);
             Some(out)
         }
         "event_msg" | "response_item" => {
             let data = payload?;
             if data["type"] == "context_compacted" {
-                state.context = None;
+                let stamp =
+                    super::requests::millis(&value["timestamp"]).unwrap_or(ts.saturating_mul(1000));
+                if stamp >= state.context_at_ms {
+                    state.context = None;
+                    state.context_at_ms = stamp;
+                }
                 return None;
             }
             if data["type"] == "token_count" {
                 // 新版在用量记录后另写上下文窗口。即使本次用量已去重，也要读取窗口。
                 let info = &data["info"];
                 let last = &info["last_token_usage"];
-                if last.is_object() {
+                let stamp =
+                    super::requests::millis(&value["timestamp"]).unwrap_or(ts.saturating_mul(1000));
+                if last.is_object() && stamp >= state.context_at_ms {
+                    state.context_at_ms = stamp;
                     let used = last["total_tokens"].as_u64().unwrap_or_else(|| {
                         u64_at(last, "input_tokens").saturating_add(u64_at(last, "output_tokens"))
                     });
@@ -877,8 +911,14 @@ fn parse_codex(
                     false,
                 );
                 out.key = Some(hash_id(&format!(
-                    "codex-count:{}:{}:{}:{}",
-                    out.session_id, value["timestamp"], out.usage.input, out.usage.output
+                    "codex-count:{}:{}:{}:{}:{}:{}:{}",
+                    out.session_id,
+                    value["timestamp"],
+                    out.usage.input,
+                    out.usage.output,
+                    out.usage.cache_read,
+                    out.usage.cache_write,
+                    info["total_token_usage"]["total_tokens"]
                 )));
                 out.telemetry.request = meta;
                 out.telemetry.long_write = long_write;

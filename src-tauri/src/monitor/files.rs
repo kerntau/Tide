@@ -8,7 +8,7 @@
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::monitor::parsers::{self, AgentKind, Event, ParseState};
 
@@ -44,6 +44,11 @@ pub struct FileState {
     pub decoded_offset: u64,
     pub size: u64,
     pub mtime: i64,
+    /// 长时间持有的日志可能延迟刷新文件时间，直接用已解析事件延续跟踪。
+    pub(super) last_event: i64,
+    modified: Option<SystemTime>,
+    // 只保存已消费末行的短指纹，检查两次采样间的覆盖写入。
+    tail: Option<(usize, u64)>,
     pub parse: ParseState,
 }
 
@@ -203,17 +208,16 @@ pub(crate) fn session_fallback(kind: AgentKind, path: &Path) -> String {
     }
 }
 
-fn file_meta(path: &Path, now: i64) -> Option<(u64, i64)> {
+fn file_meta(path: &Path, now: i64) -> Option<(u64, i64, Option<SystemTime>)> {
     let meta = std::fs::metadata(path).ok()?;
     let size = meta.len();
-    let mtime = meta
-        .modified()
-        .ok()
+    let modified = meta.modified().ok();
+    let mtime = modified
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_secs() as i64)
         .unwrap_or(now);
     let mtime = if mtime > now + 300 { now } else { mtime };
-    Some((size, mtime))
+    Some((size, mtime, modified))
 }
 
 /// 读取文件自上次进度以来的完整新行，解析成事件。
@@ -238,10 +242,10 @@ pub fn read_events(kind: AgentKind, path: &Path, state: &mut FileState, now: i64
 // 顺序去重，文件追加时旧记录不会再次计入热力图与实时窗口。
 fn read_session(kind: AgentKind, path: &Path, state: &mut FileState, now: i64) -> Vec<Event> {
     use crate::usage::{cursor_parser, gemini_parser, kimi_parser};
-    let Some((size, mtime)) = file_meta(path, now) else {
+    let Some((size, mtime, modified)) = file_meta(path, now) else {
         return Vec::new();
     };
-    if (state.size, state.mtime) == (size, mtime) {
+    if (state.size, state.modified) == (size, modified) {
         return Vec::new();
     }
     let (entries, _, _, opened) = match kind {
@@ -255,6 +259,7 @@ fn read_session(kind: AgentKind, path: &Path, state: &mut FileState, now: i64) -
     }
     state.size = size;
     state.mtime = mtime;
+    state.modified = modified;
     let session_id = session_fallback(kind, path);
     state.parse.session_id = Some(session_id.clone());
     entries
@@ -292,59 +297,82 @@ fn read_session(kind: AgentKind, path: &Path, state: &mut FileState, now: i64) -
         .collect()
 }
 
+fn tail_hash(data: &[u8]) -> u64 {
+    use std::hash::{DefaultHasher, Hasher};
+    let mut hasher = DefaultHasher::new();
+    hasher.write(data);
+    hasher.finish()
+}
+
 fn read_jsonl_events(kind: AgentKind, path: &Path, state: &mut FileState, now: i64) -> Vec<Event> {
-    let Some((size, mtime)) = file_meta(path, now) else {
+    let Some((size, mtime, modified)) = file_meta(path, now) else {
         return Vec::new();
     };
-    // 文件被截断或重写：从头再读；已见 id 集合保留，不会重复计数。
-    if size < state.offset {
-        state.offset = 0;
-        state.parse.codex = Default::default();
-        state.parse.context = None;
-        state.parse.claude_request = None;
-        state.parse.claude_source = None;
-    }
-    if size == state.offset {
-        state.size = size;
-        state.mtime = mtime;
+    if size == state.size && modified == state.modified {
         return Vec::new();
     }
     let Ok(mut file) = File::open(path) else {
         return Vec::new();
     };
-    if file.seek(SeekFrom::Start(state.offset)).is_err() {
+    let mut rewritten = size <= state.offset;
+    // 日志被截断并立即重建时，新文件可能更长。先核对旧偏移之前的少量字节。
+    if let Some((count, hash)) = state.tail.filter(|_| !rewritten) {
+        let mut tail = [0_u8; 64];
+        if file
+            .seek(SeekFrom::Start(state.offset - count as u64))
+            .is_err()
+            || file.read_exact(&mut tail[..count]).is_err()
+        {
+            return Vec::new();
+        }
+        rewritten = tail_hash(&tail[..count]) != hash;
+    }
+    if rewritten {
+        state.offset = 0;
+        state.tail = None;
+        let seen = std::mem::take(&mut state.parse.seen);
+        state.parse = ParseState::default();
+        state.parse.seen = seen;
+    }
+    if file.stream_position().ok() != Some(state.offset)
+        && file.seek(SeekFrom::Start(state.offset)).is_err()
+    {
         return Vec::new();
     }
-    let mut buf = Vec::new();
-    if file.read_to_end(&mut buf).is_err() {
-        return Vec::new();
-    }
-
     let fallback = session_fallback(kind, path);
     let mut events = Vec::new();
-    let mut start = 0usize;
-    let mut consumed = 0usize;
-    for (i, byte) in buf.iter().enumerate() {
-        if *byte != b'\n' {
-            continue;
+    let mut reader = BufReader::with_capacity(64 * 1024, file);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match reader.read_until(b'\n', &mut line) {
+            Ok(0) => break,
+            Ok(n) if line.ends_with(b"\n") => {
+                process_line(kind, &line, &mut state.parse, &fallback, mtime, &mut events);
+                state.offset += n as u64;
+                let tail = &line[n.saturating_sub(64)..];
+                state.tail = Some((tail.len(), tail_hash(tail)));
+            }
+            Ok(_) => break,
+            // 完整行已提交，未完成的行从上个偏移重试，不吞掉本批已读事件。
+            Err(_) => {
+                state.parse.errors += 1;
+                return events;
+            }
         }
-        let line = &buf[start..i];
-        start = i + 1;
-        consumed = start;
-        process_line(kind, line, &mut state.parse, &fallback, mtime, &mut events);
     }
-    state.offset += consumed as u64;
     state.size = size;
     state.mtime = mtime;
+    state.modified = modified;
     events
 }
 
 /// 逐行读取 Codex 归档和 DSH 追加的多帧压缩日志。
 fn read_zstd_events(kind: AgentKind, path: &Path, state: &mut FileState, now: i64) -> Vec<Event> {
-    let Some((size, mtime)) = file_meta(path, now) else {
+    let Some((size, mtime, modified)) = file_meta(path, now) else {
         return Vec::new();
     };
-    if size == state.size && mtime == state.mtime {
+    if size == state.size && modified == state.modified {
         return Vec::new();
     }
     let Ok(decoder) = File::open(path).and_then(zstd::stream::read::Decoder::new) else {
@@ -384,6 +412,7 @@ fn read_zstd_events(kind: AgentKind, path: &Path, state: &mut FileState, now: i6
     }
     state.size = size;
     state.mtime = mtime;
+    state.modified = modified;
     events
 }
 
@@ -428,6 +457,62 @@ pub(crate) fn claude_session_links(roots: &Roots) -> std::collections::HashMap<S
     links
 }
 
+// 大段工具输出、附件和对话正文不参与计时。只对已知的非计费行读取必要字段，
+// 其余格式仍交给完整解析器，避免新版本的用量字段被丢弃。
+fn compact_codex_event(line: &str) -> Option<serde_json::Value> {
+    #[derive(serde::Deserialize)]
+    struct Envelope<'a> {
+        timestamp: &'a str,
+        #[serde(rename = "type")]
+        kind: &'a str,
+        #[serde(borrow)]
+        payload: Header<'a>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Header<'a> {
+        #[serde(rename = "type")]
+        kind: &'a str,
+        role: Option<&'a str>,
+        name: Option<&'a str>,
+        started_at_ms: Option<i64>,
+        #[serde(borrow)]
+        item: Option<Item<'a>>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Item<'a> {
+        #[serde(rename = "type")]
+        kind: &'a str,
+    }
+
+    let row: Envelope<'_> = serde_json::from_str(line).ok()?;
+    let p = row.payload;
+    match (row.kind, p.kind) {
+        (
+            "response_item",
+            "message"
+            | "reasoning"
+            | "function_call"
+            | "custom_tool_call"
+            | "function_call_output"
+            | "custom_tool_call_output",
+        )
+        | (
+            "event_msg",
+            "item_completed" | "exec_command_end" | "mcp_tool_call_end" | "agent_message"
+            | "agent_reasoning" | "user_message",
+        ) => {}
+        _ => return None,
+    }
+    Some(
+        serde_json::json!({"type":row.kind,"timestamp":row.timestamp,"payload":{
+            "type":p.kind, "role":p.role, "name":p.name,
+            "started_at_ms":p.started_at_ms, "item":{"type":p.item.map(|i|i.kind)}
+        }}),
+    )
+}
+
 fn process_line(
     kind: AgentKind,
     raw: &[u8],
@@ -444,7 +529,12 @@ fn process_line(
     if !parsers::interested(kind, line) {
         return;
     }
-    match serde_json::from_str::<serde_json::Value>(line) {
+    let compact = if kind == AgentKind::Codex && line.len() >= 2048 {
+        compact_codex_event(line)
+    } else {
+        None
+    };
+    match compact.map_or_else(|| serde_json::from_str::<serde_json::Value>(line), Ok) {
         Ok(value) => {
             let mut events = parsers::parse_events(kind, &value, state, fallback, fallback_ts);
             // 同一 Claude 消息分块写入，用最后一块修正结束时间，Token 仍只算一次。
@@ -468,7 +558,10 @@ fn process_line(
             }
             for event in &mut events {
                 if event.usage.messages == 0 && !event.error {
-                    if kind == AgentKind::ClaudeCode {
+                    if matches!(
+                        kind,
+                        AgentKind::ClaudeCode | AgentKind::Codex | AgentKind::QoderCn
+                    ) {
                         event.telemetry.request.end =
                             crate::monitor::requests::millis(&value["timestamp"]);
                     }
@@ -547,6 +640,38 @@ mod tests {
         let events = read_events(AgentKind::ClaudeCode, &path, &mut state, 1_800_000_000);
         assert!(events.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_replacement_even_when_it_grows_past_the_old_offset() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        let record = |id: &str| {
+            serde_json::json!({
+            "type":"token_usage_record", "timestamp":"2026-12-24T10:00:00Z",
+            "payload":{"response_id":id,"model":"m","session_id":"s","usage":{"input_tokens":100}}
+        }).to_string()
+        };
+        let mut state = FileState::default();
+        let first = record("one");
+        std::fs::write(&path, format!("{first}\n")).unwrap();
+        assert_eq!(
+            read_events(AgentKind::Codex, &path, &mut state, 1_800_000_000).len(),
+            1
+        );
+        let output = serde_json::json!({"type":"response_item","timestamp":"2026-12-24T10:00:01Z",
+            "payload":{"type":"function_call_output","output":"字".repeat(5000)}});
+        let mirror = serde_json::json!({"type":"event_msg","payload":{"type":"token_count",
+            "info":{"last_token_usage":{"input_tokens":100}}}});
+        std::fs::write(
+            &path,
+            format!("{output}\n{first}\n{mirror}\n{}\n", record("two")),
+        )
+        .unwrap();
+        let rows = read_events(AgentKind::Codex, &path, &mut state, 1_800_000_000);
+        assert_eq!(rows.iter().filter(|r| r.usage.messages > 0).count(), 1);
+        assert_eq!(rows[0].telemetry.activity, parsers::Activity::Working);
+        assert_eq!(state.parse.errors, 0);
     }
 
     #[test]

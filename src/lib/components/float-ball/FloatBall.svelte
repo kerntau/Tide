@@ -431,7 +431,7 @@
       const start = performance.now();
       await refreshSummary();
       if (stopped) return;
-      const period = expanded || summary?.sessions ? 250 : 1000;
+      const period = expanded ? 140 : summary?.sessions ? 220 : 800;
       timer = window.setTimeout(sample, Math.max(50, period - (performance.now() - start)));
     }
     void sample();

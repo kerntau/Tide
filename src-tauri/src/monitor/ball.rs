@@ -49,7 +49,7 @@ impl Monitor {
         let current = self
             .sessions
             .values()
-            .filter(|s| s.last_activity >= now - ACTIVE_SECS && visible(s.agent))
+            .filter(|s| s.last_activity > now - ACTIVE_SECS && visible(s.agent))
             .inspect(|_| sessions += 1)
             .max_by_key(|s| {
                 let time = if s.pending.is_some() {
@@ -57,7 +57,12 @@ impl Monitor {
                 } else {
                     s.last_event_ms
                 };
-                (time, s.last_activity, std::cmp::Reverse(&s.id))
+                (
+                    time,
+                    s.last_activity,
+                    std::cmp::Reverse(&s.id),
+                    std::cmp::Reverse(s.agent.id()),
+                )
             });
         let pending = current.and_then(|s| s.pending);
         let context = current
@@ -87,12 +92,7 @@ impl Monitor {
                     && s.id == event.session
                     && (pending.is_none() || s.model.as_ref() == Some(&event.model))
             }) {
-                let stamp = event
-                    .telemetry
-                    .request
-                    .end
-                    .filter(|ms| ms / 1000 == event.ts)
-                    .unwrap_or_else(|| event.ts.saturating_mul(1000));
+                let stamp = event.stamp();
                 if latest.is_none_or(|(ts, _)| stamp >= ts) {
                     latest = Some((stamp, event));
                 }

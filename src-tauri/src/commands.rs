@@ -34,14 +34,16 @@ pub(crate) async fn snapshot(
     state: tauri::State<'_, AppState>,
     agent_ids: Option<Vec<String>>,
     view: Option<String>,
+    incremental: Option<bool>,
     split_providers: Option<bool>,
-) -> Result<Snapshot, String> {
+) -> Result<Option<Snapshot>, String> {
     state
         .access(move |sampler| {
             sampler.select_agents(agent_ids)?;
             sampler.desktop_snapshot(
                 split_providers.unwrap_or_default(),
                 view.as_deref().unwrap_or("dashboard"),
+                incremental.unwrap_or(false),
             )
         })
         .await

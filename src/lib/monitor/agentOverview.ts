@@ -5,7 +5,7 @@ export function liveAgents(agents: AgentSnapshot[], snapshot: Snapshot) {
   const sessions = [...snapshot.active_sessions, ...snapshot.inactive_sessions];
   return agents.map(agent => {
     const recent = sessions.filter(row => row.agent === agent.id);
-    const current = recent.filter(row => row.last_activity >= snapshot.now - 60 ||
+    const current = recent.filter(row => row.last_activity > snapshot.now - 60 ||
       ["working", "tool", "waiting"].includes(row.activity));
     const busy = current.some(row => ["working", "tool"].includes(row.activity));
     const waiting = current.filter(row => row.activity === "waiting").length;

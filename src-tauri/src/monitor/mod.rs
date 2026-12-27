@@ -46,7 +46,7 @@ const SLOW_MS: u64 = 30_000;
 /// 告警统计窗口（秒）。
 const ALERT_WINDOW_SECS: i64 = 600;
 /// 进程扫描节流间隔。
-const PROCESS_SCAN_EVERY: Duration = Duration::from_millis(1500);
+const PROCESS_SCAN_EVERY: Duration = Duration::from_millis(2500);
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Usage {
@@ -318,6 +318,17 @@ struct RecentEvent {
     usage: Usage,
 }
 
+impl RecentEvent {
+    // 导入顺序可能与实际响应顺序不同。优先使用同秒内的毫秒级结束时间。
+    fn stamp(&self) -> i64 {
+        self.telemetry
+            .request
+            .end
+            .filter(|ms| ms / 1000 == self.ts)
+            .unwrap_or_else(|| self.ts.saturating_mul(1000))
+    }
+}
+
 struct BackfillMsg {
     events: Vec<parsers::Event>,
     kind: AgentKind,
@@ -338,7 +349,17 @@ pub struct Monitor {
     process_scan: bool,
     files: HashMap<PathBuf, files::FileState>,
     hot_files: Vec<(AgentKind, PathBuf)>,
+    // 同一秒内仅在会话、请求计时或回填进度变化时重建主窗口快照。
+    last_desktop: Option<(i64, u64, u64, usize)>,
+    changes: u64,
     last_scan: Option<Instant>,
+    last_tail: Option<Instant>,
+    #[cfg(windows)]
+    owners: windows::LogOwners,
+    #[cfg(windows)]
+    database_changes: windows::DirectoryChanges,
+    #[cfg(windows)]
+    last_databases: Option<Instant>,
     #[cfg(windows)]
     directory_changes: windows::DirectoryChanges,
     #[cfg(windows)]
@@ -375,7 +396,16 @@ impl Default for Monitor {
             process_scan: true,
             files: HashMap::new(),
             hot_files: Vec::new(),
+            last_desktop: None,
+            changes: 0,
             last_scan: None,
+            last_tail: None,
+            #[cfg(windows)]
+            owners: windows::LogOwners::default(),
+            #[cfg(windows)]
+            database_changes: windows::DirectoryChanges::default(),
+            #[cfg(windows)]
+            last_databases: None,
             #[cfg(windows)]
             directory_changes: windows::DirectoryChanges::default(),
             #[cfg(windows)]
@@ -437,10 +467,44 @@ impl Monitor {
     }
 
     /// 桌面按可见页面构建快照。请求明细由分页接口单独提供。
-    pub(crate) fn desktop_snapshot(&mut self, split: bool, view: &str) -> Result<Snapshot> {
+    pub(crate) fn desktop_snapshot(
+        &mut self,
+        split: bool,
+        view: &str,
+        incremental: bool,
+    ) -> Result<Option<Snapshot>> {
         self.poll_live()?;
+        let now = now_secs();
+        let stamp = (
+            now,
+            self.changes,
+            self.requests.revision,
+            self.backfill_done,
+        );
+        if incremental && self.last_desktop == Some(stamp) {
+            return Ok(None);
+        }
         self.scan_processes();
-        Ok(self.build_view(now_secs(), split, view))
+        #[cfg(windows)]
+        if matches!(view, "agents" | "live") {
+            self.owners.refresh(
+                self.sessions
+                    .values()
+                    .filter(|s| {
+                        self.requests.includes(s.agent.id())
+                            && self.processes.contains_key(&s.agent)
+                            && (s.last_activity > now - ACTIVE_SECS
+                                || (s.last_activity > now - HOUR_SECS
+                                    && matches!(
+                                        s.activity,
+                                        Activity::Waiting | Activity::Working | Activity::Tool
+                                    )))
+                    })
+                    .filter_map(|s| s.log_path.as_ref()),
+            );
+        }
+        self.last_desktop = Some(stamp);
+        Ok(Some(self.build_view(now, split, view)))
     }
 
     /// 在同一份已去重的历史上筛选并定位一页请求。
@@ -458,23 +522,24 @@ impl Monitor {
         let now = now_secs();
         if self
             .last_scan
-            .is_none_or(|at| at.elapsed() >= Duration::from_millis(820))
+            .is_none_or(|at| at.elapsed() >= Duration::from_millis(640))
             || now < self.today_start
             || local_day_start(now) != self.today_start
         {
             return self.poll_all(now);
         }
-        self.read_hot_files(now);
-        // 目录发现之间只跟进活跃的反重力会话，避免反复遍历所有历史数据库。
-        let databases: Vec<_> = self
-            .antigravity_states
-            .iter()
-            .filter(|(_, state)| state.last_active >= now - ACTIVE_SECS)
-            .map(|(path, _)| path.clone())
-            .collect();
-        for path in databases {
-            self.poll_antigravity_file(&path, now);
+        if self
+            .last_tail
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(40))
+        {
+            return Ok(());
         }
+        self.last_tail = Some(Instant::now());
+        self.read_hot_files(now);
+        if !self.backfill_finished {
+            self.drain_backfill(now);
+        }
+        self.poll_sqlite(now, true);
         // Code 汇总留到下一次目录发现后再合并，避免先到的账本与新文件里的明细重复。
         Ok(())
     }
@@ -501,7 +566,7 @@ impl Monitor {
         self.discover_and_read(now);
         self.drain_backfill(now);
         self.fill_code_history(now);
-        self.poll_sqlite(now);
+        self.poll_sqlite(now, false);
         self.prune(now);
         self.last_scan = Some(Instant::now());
         Ok(())
@@ -721,9 +786,12 @@ impl Monitor {
         let state = self.files.entry(path.to_owned()).or_default();
         let before = (state.offset, state.size, state.mtime);
         let events = files::read_events(kind, path, state, now);
-        let hot =
-            state.mtime >= now - 900 || events.iter().any(|event| event.ts >= now - ACTIVE_SECS);
+        if let Some(ts) = events.iter().map(|event| event.ts).max() {
+            state.last_event = state.last_event.max(ts.min(now));
+        }
+        let hot = state.mtime.max(state.last_event) >= now - 900;
         if before != (state.offset, state.size, state.mtime) || !events.is_empty() {
+            self.changes = self.changes.wrapping_add(1);
             self.apply_file(kind, path, events, now);
         }
         hot
@@ -752,6 +820,7 @@ impl Monitor {
         };
         let project = state.parse.project.clone();
         let mtime = state.mtime;
+        let last_event = state.last_event;
         let updates = std::mem::take(&mut state.parse.claude_updates);
         for mut event in events {
             event.agent = agent;
@@ -764,14 +833,20 @@ impl Monitor {
             // 共享账本没有可用于单个会话的修改时间。
             return;
         }
-        let session = if kind == AgentKind::ClaudeCode {
-            // Claude 会将标题等非推理变动写入日志，不能用它们来续期活跃状态。
+        let session = if matches!(kind, AgentKind::ClaudeCode | AgentKind::Codex) {
+            // 标题编辑、归档复制和上下文同步也会改变修改时间，不能用它们来续期活跃状态。
             self.sessions.get_mut(&(agent, id))
         } else {
             self.touch_session(agent, &id, project.as_deref(), mtime, now)
         };
         if let Some(session) = session {
-            session.log_path = Some(path.to_owned());
+            // 归档副本不能抢走活跃日志的上下文和进程关联。
+            if session.log_path.is_none()
+                || (last_event >= session.last_activity
+                    && path.extension().is_none_or(|ext| ext != "zst"))
+            {
+                session.log_path = Some(path.to_owned());
+            }
         }
     }
 
@@ -779,6 +854,7 @@ impl Monitor {
         let Some(backfill) = self.backfill.take() else {
             return;
         };
+        let started = Instant::now();
         // 发送端只属于回填线程。队列排空且线程释放发送端后，才合并桌面端汇总。
         loop {
             match backfill.rx.try_recv() {
@@ -790,11 +866,18 @@ impl Monitor {
                 }) => {
                     self.pending_backfill.remove(&path);
                     self.backfill_done += 1;
+                    let mut state = state;
+                    state.last_event = events.iter().map(|e| e.ts).max().unwrap_or(0).min(now);
                     self.files.insert(path.clone(), state);
                     self.apply_file(kind, &path, events, now);
                     // 补录期间有可能继续追加，立即补读已跳过的增量。
                     if self.read_file(kind, &path, now) {
                         self.hot_files.push((kind, path));
+                    }
+                    // 只在文件边界让出锁，避免连续合并数万行使悬浮球停顿。
+                    if started.elapsed() >= Duration::from_millis(16) {
+                        self.backfill = Some(backfill);
+                        return;
                     }
                 }
                 Err(TryRecvError::Empty) => {
@@ -876,6 +959,7 @@ impl Monitor {
             }
         }
         event.prepare_usage();
+        self.changes = self.changes.wrapping_add(1);
         self.requests.record(&event);
         let ts = event.ts;
         let agent = event.agent;
@@ -908,7 +992,7 @@ impl Monitor {
                 .end
                 .filter(|ms| ms / 1000 == ts)
                 .unwrap_or_else(|| ts.saturating_mul(1000));
-            if ts >= session.last_event_ms / 1000 {
+            if event_ms >= session.last_event_ms {
                 if agent == AgentKind::Antigravity && has_usage {
                     session.context = event.telemetry.context;
                     session.pending = None;
@@ -956,9 +1040,40 @@ impl Monitor {
     }
 
     /// 会话用量与本地客户端日志分开读取，后者只给已有请求补字段。
-    fn poll_sqlite(&mut self, now: i64) {
+    fn poll_sqlite(&mut self, now: i64, hot: bool) {
+        // 目录通知用于发现新增或恢复的会话，活跃中的数据库另走热路径。
+        #[cfg(windows)]
+        let scan_all = {
+            let due = !hot
+                && self
+                    .last_databases
+                    .is_none_or(|t| t.elapsed() >= Duration::from_millis(1800));
+            if due {
+                self.last_databases = Some(Instant::now());
+            }
+            due
+        };
+        if hot {
+            // 目录发现之间只跟进活跃的反重力会话，避免反复遍历所有历史数据库。
+            let databases: Vec<_> = self
+                .antigravity_states
+                .iter()
+                .filter(|(_, state)| state.last_active >= now - 900)
+                .map(|(path, _)| path.clone())
+                .collect();
+            for path in databases {
+                self.poll_antigravity_file(&path, now);
+            }
+        }
         for (kind, path) in self.roots.sqlite.clone() {
+            if hot && matches!(kind, AgentKind::Codex | AgentKind::Antigravity) {
+                continue;
+            }
             if kind == AgentKind::Antigravity {
+                #[cfg(windows)]
+                if !self.database_changes.changed(&path) && !scan_all {
+                    continue;
+                }
                 self.poll_antigravity_dir(&path, now);
                 continue;
             }
@@ -1045,6 +1160,9 @@ impl Monitor {
             }
         };
         let pending = state.pending;
+        if !touches.is_empty() {
+            self.changes = self.changes.wrapping_add(1);
+        }
         for event in events {
             self.apply_event(event, now);
         }
@@ -1100,7 +1218,7 @@ impl Monitor {
         #[cfg(windows)]
         if check {
             let processes = self.processes.get(&session.agent)?;
-            let owners = windows::log_owners(session.log_path.as_deref()?);
+            let owners = self.owners.get(session.log_path.as_deref()?)?;
             let mut matches = processes.iter().filter(|row| owners.contains(&row.pid));
             let pid = matches.next()?.pid;
             return matches.next().is_none().then_some(pid);
@@ -1141,7 +1259,7 @@ impl Monitor {
         let hour_cutoff = now - HOUR_SECS;
         let active_cutoff = now - ACTIVE_SECS;
         let minute_now = minute_key(now);
-        let mut trend: Vec<_> = (0..TREND_MINUTES)
+        let mut trend: Vec<_> = (0..if need_live { TREND_MINUTES } else { 0 })
             .rev()
             .map(|offset| TrendBucket {
                 minute: minute_now - offset * 60,
@@ -1150,6 +1268,7 @@ impl Monitor {
             .collect();
         let mut agent_trends: HashMap<AgentKind, Vec<TrendBucket>> = AgentKind::ALL
             .into_iter()
+            .filter(|_| need_live)
             .map(|kind| (kind, trend.clone()))
             .collect();
         let first_minute = minute_now - (TREND_MINUTES - 1) * 60;
@@ -1186,9 +1305,9 @@ impl Monitor {
             if let Some(row) = event.key.and_then(|key| requests.get(&(event.agent, key))) {
                 if latest
                     .get(&session)
-                    .is_none_or(|(ts, prior)| (event.ts, row.index) > (*ts, prior.index))
+                    .is_none_or(|(ts, prior)| (event.stamp(), row.index) > (*ts, prior.index))
                 {
-                    latest.insert(session, (event.ts, row));
+                    latest.insert(session, (event.stamp(), row));
                 }
             }
             if need_samples {
@@ -1203,7 +1322,7 @@ impl Monitor {
                     event.usage.input + event.usage.cache_read + event.usage.cache_write;
                 point.cache_read += event.usage.cache_read;
             }
-            if event.ts >= hour_cutoff {
+            if event.ts > hour_cutoff {
                 if let Some(bucket) = agent_trends
                     .get_mut(&event.agent)
                     .and_then(|series| series.get_mut(index(event.ts)))
@@ -1211,14 +1330,16 @@ impl Monitor {
                     bucket.output_tokens += event.usage.output;
                 }
                 hour_agent.entry(event.agent).or_default().add(&event.usage);
-                hour_model
-                    .entry((
-                        event.agent,
-                        &event.model,
-                        event.telemetry.provider.as_deref(),
-                    ))
-                    .or_default()
-                    .add(&event.usage);
+                if need_history {
+                    hour_model
+                        .entry((
+                            event.agent,
+                            &event.model,
+                            event.telemetry.provider.as_deref(),
+                        ))
+                        .or_default()
+                        .add(&event.usage);
+                }
             }
             if event.ts > active_cutoff {
                 minute_usage
@@ -1232,7 +1353,7 @@ impl Monitor {
         let active: Vec<&SessionState> = self
             .sessions
             .values()
-            .filter(|session| session.last_activity >= active_cutoff)
+            .filter(|session| session.last_activity > active_cutoff)
             .collect();
         let mut active_by_agent: HashMap<AgentKind, usize> = HashMap::new();
         for session in &active {
@@ -1254,8 +1375,17 @@ impl Monitor {
         let mut output_60_total = 0u64;
         for kind in AgentKind::ALL {
             let visible = self.requests.includes(kind.id());
-            let process_details = self.processes.get(&kind).cloned().unwrap_or_default();
-            let processes = process_details.len();
+            let raw_processes = self
+                .processes
+                .get(&kind)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let processes = raw_processes.len();
+            let process_details = if need_sessions {
+                raw_processes.to_vec()
+            } else {
+                Vec::new()
+            };
             let sessions = active_by_agent.get(&kind).copied().unwrap_or(0);
             let running = processes > 0 || sessions > 0;
             let last_activity = last_by_agent.get(&kind).copied();
@@ -1267,7 +1397,8 @@ impl Monitor {
             let hour = hour_agent.get(&kind).cloned().unwrap_or_default();
 
             let mut alerts = Vec::new();
-            if kind.has_usage_parser()
+            if need_sessions
+                && kind.has_usage_parser()
                 && processes > 0
                 && process_details
                     .iter()
@@ -1278,7 +1409,7 @@ impl Monitor {
             }
             alerts.extend(performance::alerts(&performance, kind));
             let mut groups = ModelGroups::new();
-            if let Some(agg) = agg {
+            if let Some(agg) = agg.filter(|_| need_history || need_live) {
                 for ((name, source), usage) in &agg.models {
                     let provider = group_provider(source.as_deref(), split_providers);
                     let key = (name.clone(), provider.map(str::to_owned));
@@ -1291,13 +1422,16 @@ impl Monitor {
                         target.today.add(&usage.today);
                         target.all.add(&usage.all);
                     };
-                    if visible {
+                    if visible && need_history {
                         add(combined.entry(key.clone()).or_default());
                     }
                     add(groups.entry(key).or_default());
                 }
             }
-            let models = model_rows(groups);
+            let mut models = model_rows(groups);
+            if !need_history {
+                models.truncate(4);
+            }
 
             if visible {
                 totals.running_agents += usize::from(running);
@@ -1352,7 +1486,7 @@ impl Monitor {
             .values()
             .filter(|s| {
                 s.last_activity
-                    >= if need_sessions {
+                    > if need_sessions {
                         hour_cutoff
                     } else {
                         active_cutoff
@@ -1370,7 +1504,7 @@ impl Monitor {
         let mut active_sessions = Vec::new();
         let mut inactive_sessions = Vec::new();
         for session in sessions {
-            let active = session.last_activity >= active_cutoff;
+            let active = session.last_activity > active_cutoff;
             let activity = match session.activity {
                 Activity::Working | Activity::Tool
                     if now - session.last_event_ms / 1000 >= 120
@@ -1452,7 +1586,7 @@ impl Monitor {
             } else {
                 Vec::new()
             },
-            model_hints: if self.backfill_finished {
+            model_hints: if self.backfill_finished && (need_history || view == "requests") {
                 self.requests.model_hints()
             } else {
                 HashMap::new()
@@ -1467,7 +1601,7 @@ impl Monitor {
             trend: if need_live { trend } else { Vec::new() },
             warnings,
             backfill: BackfillInfo {
-                done: self.backfill_finished,
+                done: self.backfill_finished && self.code_summaries.is_empty(),
                 total: self.backfill_total,
                 remaining: self.backfill_total.saturating_sub(self.backfill_done),
             },
@@ -1988,6 +2122,51 @@ mod tests {
     }
 
     #[test]
+    fn same_second_replay_keeps_distinct_usage_and_newest_session_state() {
+        let root = tempfile::tempdir().unwrap();
+        let now = 1_800_000_000;
+        let mut roots = Roots::default();
+        roots.push(AgentKind::Codex, root.path());
+        let mut monitor = test_monitor(roots);
+        let line = |ms, model: &str, output| {
+            serde_json::json!({
+                "type":"token_usage_record",
+                "timestamp":iso(now).replace('Z',&format!(".{ms}Z")),
+                "payload":{"model":model,"session_id":"room",
+                    "usage":{"input_tokens":100,"cached_input_tokens":75,"output_tokens":output}}
+            })
+            .to_string()
+        };
+        let path = root.path().join("session.jsonl");
+        let recent = line(930, "current", 25);
+        let late = line(110, "previous", 35);
+        let same = line(820, "current", 15);
+        write_jsonl(&path, &[recent.clone(), late.clone(), same, late], now);
+        let s = monitor.snapshot_at(now).unwrap();
+        assert_eq!(s.history_count, 3);
+        assert_eq!(s.active_sessions[0].model.as_deref(), Some("current"));
+        assert_eq!(
+            s.active_sessions[0]
+                .last_request
+                .as_ref()
+                .unwrap()
+                .usage
+                .output,
+            25
+        );
+        let ball = monitor.ball_at(now);
+        assert_eq!((ball.throughput, ball.cache_hit_rate), (15.0, Some(0.75)));
+        assert_eq!(s.totals.throughput, 1.25);
+        set_mtime(&path, now + ACTIVE_SECS);
+        let end = monitor.snapshot_at(now + ACTIVE_SECS).unwrap();
+        assert_eq!(end.totals.sessions, 0);
+        assert_eq!(end.totals.throughput, 0.0);
+        assert!(end.performance.iter().all(|p| p.throughput == 0.0));
+        assert_eq!(end.history_count, 3);
+        assert!(monitor.ball_at(now + ACTIVE_SECS).agent.is_none());
+    }
+
+    #[test]
     fn codex_client_metadata_matches_thread_turn_and_request_window() {
         let root = temp_root("client-log");
         let now = 1_800_000_000;
@@ -2054,6 +2233,30 @@ mod tests {
         assert!(monitor.last_process_scan.is_none());
         assert_eq!(monitor.snapshot().unwrap().history_count, 1);
         assert!(monitor.last_process_scan.is_some());
+    }
+
+    #[test]
+    fn streaming_log_stays_hot_even_when_the_writer_holds_the_old_mtime() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("active.jsonl");
+        let now = now_secs();
+        let reply = |id: &str| {
+            serde_json::json!({"type":"token_usage_record","timestamp":iso(now),
+            "payload":{"response_id":id,"model":"m","usage":{"output_tokens":20}}})
+            .to_string()
+        };
+        write_jsonl(&path, &[reply("one")], now - 1800);
+        let mut monitor = test_monitor(Roots::default());
+        monitor.ensure_today(now);
+        assert!(monitor.read_file(AgentKind::Codex, &path, now));
+        assert!(monitor.read_file(AgentKind::Codex, &path, now + 1));
+        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        writeln!(file, "{}", reply("two")).unwrap();
+        drop(file);
+        set_mtime(&path, now - 1800);
+        monitor.hot_files.push((AgentKind::Codex, path));
+        monitor.read_hot_files(now + 2);
+        assert_eq!(monitor.ball_at(now + 2).throughput, 8.0);
     }
 
     #[test]

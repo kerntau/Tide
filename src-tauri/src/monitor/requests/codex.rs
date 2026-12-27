@@ -45,6 +45,9 @@ fn counts(v: &Value) -> [u64; 6] {
 // 输入总量包含互斥的缓存读取和写入。两项都要扣除，避免再次按普通输入计价。
 fn split_usage(counts: [u64; 6], includes_reasoning: bool) -> (Usage, u64) {
     let [input, output, cache_read, cache_write, reasoning, long] = counts;
+    // 累计差值跨过压缩边界时可能出现不一致的缓存子项，以完整输入总量为上限。
+    let cache_read = cache_read.min(input);
+    let cache_write = cache_write.min(input - cache_read);
     (
         Usage {
             input: input.saturating_sub(cache_read).saturating_sub(cache_write),
@@ -59,11 +62,16 @@ fn split_usage(counts: [u64; 6], includes_reasoning: bool) -> (Usage, u64) {
             messages: 1,
             cost: None,
         },
-        long,
+        long.min(cache_write),
     )
 }
 
 impl CodexState {
+    /// 已见过的原生响应只参与配对，不产生第二笔用量。
+    pub(crate) fn confirm_record(&mut self) {
+        self.pending_record = true;
+    }
+
     /// 新版单次响应与旧版累计差值共用同一口径。
     pub(crate) fn response_usage(value: &Value) -> (Usage, u64) {
         split_usage(counts(value), true)
