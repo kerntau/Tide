@@ -4,6 +4,7 @@ import type { DeviceSummary, ProfileUsage, ProjectUsage } from "../types/index.j
 import {
   isKeyInProjects,
   projectKey,
+  recentUsageDays,
   scopePercent,
   sessionTarget,
   sharePercent,
@@ -149,4 +150,16 @@ it("按来源汇总保留同一请求的计费与推理组合，追溯保留供�
     model: "gpt-6.3-astra · one", agent: "codex",
     band: { effort: null, rate, issue: null },
   });
+});
+
+it("空时段只推荐当前来源实际有用量的日期，按天合计并计算跨年偏移", () => {
+  const usage = { input: 3, output: 2, cache_read: 4, cache_write: 1, reasoning: 1, messages: 1, cost: null };
+  const one = { agent: "codex", sessions: 1, day: "2025-12-31", usage };
+  const rows = [one, { ...one, agent: "pi" }, { ...one, day: "2026-01-02" }, { ...one, day: "2025-12-30" }];
+  expect(recentUsageDays(rows, "all", "2026-01-01")).toEqual([
+    { day: "2025-12-31", tokens: 20, offset: -1 },
+    { day: "2025-12-30", tokens: 10, offset: -2 },
+  ]);
+  expect(recentUsageDays(rows, "pi", "2026-01-01")).toEqual([{ day: "2025-12-31", tokens: 10, offset: -1 }]);
+  expect(recentUsageDays(rows, "claude-code", "2026-01-01")).toEqual([]);
 });

@@ -106,8 +106,8 @@
       <div title={msg("最近一次响应的输出速度，≈ 表示来自会话时间估算")}>
         <span>{msg("生成速度")}</span><strong class="accent">{#if request?.speed != null}{estimated}{request.speed.toFixed(1)} <small>tok/s</small>{:else}—{/if}</strong>
       </div>
-      <div><span>{msg("首 Token")}</span><strong>{request?.first_ms != null ? estimated + fmtLatency(request.first_ms) : '—'}</strong></div>
-      <div><span>{msg("请求耗时")}</span><strong class={{ caution: (request?.duration_ms ?? 0) >= 30000 }}>{request?.duration_ms != null ? estimated + fmtLatency(request.duration_ms) : '—'}</strong></div>
+      <div><span>{msg("首 Token")}</span><strong title={request?.first_ms == null ? undefined : request.first_ms + " ms"}>{request?.first_ms != null ? estimated + fmtLatency(request.first_ms) : '—'}</strong></div>
+      <div><span>{msg("请求耗时")}</span><strong title={request?.duration_ms == null ? undefined : request.duration_ms + " ms"} class={{ caution: (request?.duration_ms ?? 0) >= 30000 }}>{request?.duration_ms != null ? estimated + fmtLatency(request.duration_ms) : '—'}</strong></div>
       <div><span>{msg("本次输出")}</span><strong>{#if request}{fmtInt(request.usage.output)} <small>{msg(" Token")}</small>{:else}—{/if}</strong></div>
 
     </div>

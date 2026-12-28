@@ -8,10 +8,9 @@
   import { agentName } from "../monitor/types";
   import UsageBands from "./UsageBands.svelte";
   import { effortLabel, modelName, priceBand } from "../monitor/requestLog";
-  import { tick } from "svelte";
-  import { modelColor, formatCost, formatModelCost, formatTokens, deviceColor, deviceDisplayNames } from "../utils/format.js";
+  import { modelColor, projectColor, formatCost, formatModelCost, formatTokens } from "../utils/format.js";
   import { settings } from "../stores/settings.js";
-  import { chartMetric, chartSegmentMode } from "../stores/usage.js";
+  import { chartMetric } from "../stores/usage.js";
   import {
     type UsageGroup,
     type UsageVariant,
@@ -21,13 +20,9 @@
     sessionTarget,
     sharePercent,
     shareLabel,
-    sortDevices,
     sortProjects,
   } from "./breakdownMetric.js";
-  import type { AccordionToggleDetail, ChartBucket, DeviceSummary, ProjectUsage, SessionUsage, SubagentStats } from "../types/index.js";
-
-  const ACCORDION_TRANSITION_MS = 120;
-  const MAX_VISIBLE_DEVICES = 5;
+  import type { ChartBucket, ProjectUsage, SessionUsage, SubagentStats } from "../types/index.js";
 
   interface Props {
     models: UsageGroup[];
@@ -37,17 +32,13 @@
     modelHints?: Record<string, string>;
     highlightedKey?: string;
     totalTokens?: number;
-    onAccordionToggle?: (detail: AccordionToggleDetail) => void;
     subagentStats: SubagentStats | null;
     projectStats?: ProjectUsage[] | null;
     projectBuckets?: ChartBucket[] | null;
-    deviceBreakdown?: DeviceSummary[] | null;
-    onDeviceSelect?: (device: string) => void;
-    onShowAllDevices?: () => void;
     openSession?: (id: string, agent: string) => void;
   }
   let openModel = $state<string | null>(null);
-  let { models, byAgent = false, expandFirst = false, openGroup, modelHints, highlightedKey = $bindable(""), totalTokens, onAccordionToggle, subagentStats, projectStats, projectBuckets, deviceBreakdown, onDeviceSelect, onShowAllDevices, openSession }: Props = $props();
+  let { models, byAgent = false, expandFirst = false, openGroup, modelHints, highlightedKey = $bindable(""), totalTokens, subagentStats, projectStats, projectBuckets, openSession }: Props = $props();
 
   let byTokens = $derived($chartMetric === "tokens");
   let subagentTotalTokens = $derived(
@@ -78,9 +69,6 @@
   $effect(() => {
     if (openProject !== null && !isKeyInProjects(openProject, visibleProjects)) {
       openProject = null;
-      void tick().then(() => {
-        onAccordionToggle?.({ durationMs: ACCORDION_TRANSITION_MS, expanding: false, scope: "projects" });
-      });
     }
   });
 
@@ -98,26 +86,12 @@
 
   function toggleProject(p: ProjectUsage) {
     const key = projectKey(p);
-    const expanding = openProject !== key;
     sessionLimit = sessionPageSize;
-    openProject = expanding ? key : null;
-    if (expanding) accordionStates = { ...accordionStates, devices: false };
-    void tick().then(() => {
-      onAccordionToggle?.({ durationMs: ACCORDION_TRANSITION_MS, expanding, scope: "projects" });
-    });
+    openProject = openProject === key ? null : key;
   }
 
-  let hiddenModels = $state<string[]>([]);
-  $effect(() => {
-    const unsub = settings.subscribe((s) => (hiddenModels = s.hiddenModels));
-    return unsub;
-  });
-
-  let rows = $derived(
-    [...models]
-      .filter((m) => !hiddenModels.includes(m.model_key))
-      .sort((a, b) => byTokens ? b.tokens - a.tokens : b.cost - a.cost)
-  );
+  const hiddenModels = $derived($settings.hiddenModels);
+  const rows = $derived(hiddenModels.length ? models.filter((m) => !hiddenModels.includes(m.model_key)) : models);
 
   let expandedKey = $derived(openModel ?? (expandFirst ? rows[0]?.model_key : ""));
   $effect(() => {
@@ -141,137 +115,62 @@
 
   let modelsTotal = $derived(rows.reduce((sum, row) => sum + (byTokens ? row.tokens : row.cost), 0));
 
-  // Sort devices: local first, then by active metric descending.
-  let sortedDevices = $derived(
-    deviceBreakdown ? sortDevices(deviceBreakdown, $chartMetric) : [],
-  );
-
-  // Display names (raw `device` stays the identity used for color/selection/toggle).
-  let deviceNames = $derived(deviceDisplayNames(sortedDevices.map((d) => d.device)));
-
-  let visibleDevices = $derived(sortedDevices.slice(0, MAX_VISIBLE_DEVICES));
-  let hasMoreDevices = $derived(sortedDevices.length > MAX_VISIBLE_DEVICES);
-  let devicesTotal = $derived(
-    sortedDevices.reduce((sum, d) => sum + (byTokens ? d.total_tokens : d.total_cost), 0),
-  );
-
-  type AccordionScope = "main" | "subagents" | "devices";
-
-  // Replace three separate boolean states with one map
-  let accordionStates = $state<Record<AccordionScope, boolean>>({
-    main: false,
-    subagents: false,
-    devices: false,
-  });
-
-  // Mutual exclusion table
-  const MUTUAL_EXCLUSIONS: Record<AccordionScope, AccordionScope[]> = {
-    main: ["devices"],
-    subagents: ["devices"],
-    devices: ["main", "subagents"],
-  };
-
-  function toggleAccordion(scope: AccordionScope) {
-    const expanding = !accordionStates[scope];
-
-    // Update state immutably
-    const next = { ...accordionStates, [scope]: expanding };
-    if (expanding) {
-      for (const exclusive of MUTUAL_EXCLUSIONS[scope]) {
-        next[exclusive] = false;
-      }
-    }
-    accordionStates = next;
-    if (expanding && scope === "devices") openProject = null;
-    void tick().then(() => {
-      onAccordionToggle?.({
-        durationMs: ACCORDION_TRANSITION_MS,
-        expanding,
-        scope,
-      });
-    });
-  }
+  const scopes = ["main", "subagents"] as const;
+  let expandedScopes = $state({ main: false, subagents: false });
 </script>
 
 <div class="bd">
   {#if subagentStats}
     <div class="bd-sep">{$tr.breakdown.agents}</div>
 
-    <!-- Main agent row -->
-    <button
-      class="agent-row"
-      class:open={accordionStates.main}
-      onclick={() => toggleAccordion("main")}
-    >
-      <span class="ind"><span class="ind-shape"></span></span>
-      <span class="agent-bar" style="background:var(--scope-main)"></span>
-      <span class="agent-name">{$tr.breakdown.main}</span>
-      {#if subagentStats.main.top_models.length > 0}
-        <span class="agent-dots" class:hidden={accordionStates.main}>
-          {#each subagentStats.main.top_models as m}
-            <span class="agent-dot" style="background:{modelColor(m.model_key)}" title={m.display_name}></span>
-          {/each}
+    {#each scopes as scope}
+      {@const stats = subagentStats[scope]}
+      {@const share = scopePercent(stats, $chartMetric, totalTokens, subagentTotalTokens)}
+      <button
+        class="agent-row"
+        class:open={expandedScopes[scope]}
+        aria-expanded={expandedScopes[scope]}
+        onclick={() => { expandedScopes[scope] = !expandedScopes[scope]; }}
+      >
+        <span class="ind"><span class="ind-shape"></span></span>
+        <span class="agent-bar" style:background={scope === "main" ? "var(--scope-main)" : "var(--scope-sub)"}></span>
+        <span class="agent-name">
+          {$tr.breakdown[scope]}
+          {#if scope === "subagents"}<span class="agent-meta">{stats.session_count}</span>{/if}
         </span>
-      {/if}
-      <span class="agent-cost">{byTokens ? formatTokens(subagentStats.main.tokens) : formatCost(subagentStats.main.cost)}</span>
-      <span class="agent-pct">{scopePercent(subagentStats.main, $chartMetric, totalTokens, subagentTotalTokens)?.toFixed(0) ?? "—"}%</span>
-    </button>
-    {#if accordionStates.main}
-      <div class="sub-group">
-        <div class="sub-inner">
-          {#each subagentStats.main.top_models as m}
-          <div class="sub-row">
-            <span class="sub-bar" style="background:{modelColor(m.model_key)}"></span>
-            <div class="sub-info">
-              <div class="sub-name-row">
-                <span class="sub-name">{m.display_name}</span>
-                <span class="sub-cost">{formatModelCost(m.cost, m.pricing_available, m.model_key, $tr)}</span>
+        {#if stats.top_models.length}
+          <span class="agent-dots" class:hidden={expandedScopes[scope]}>
+            {#each stats.top_models as m}
+              <span class="agent-dot" style:background={modelColor(m.model_key)} title={m.display_name}></span>
+            {/each}
+          </span>
+        {/if}
+        <span class="agent-cost">{byTokens ? formatTokens(stats.tokens) : formatCost(stats.cost)}</span>
+        <span class="agent-pct">{share == null ? "—" : share.toFixed(0) + "%"}</span>
+      </button>
+      {#if expandedScopes[scope]}
+        <div class="sub-group">
+          <div class="sub-inner">
+            {#each stats.top_models as m}
+              <div class="sub-row">
+                <span class="sub-bar" style:background={modelColor(m.model_key)}></span>
+                <div class="sub-info">
+                  <div class="sub-name-row">
+                    <span class="sub-name">{m.display_name}</span>
+                    <span class="sub-cost">{formatModelCost(m.cost, m.pricing_available, m.model_key, $tr)}</span>
+                  </div>
+                  <div class="sub-tokens">
+                    <span>{$tr.breakdown.tokensIn(formatTokens(m.input_tokens))}</span>
+                    <span>{$tr.breakdown.tokensOut(formatTokens(m.output_tokens))}</span>
+                    {#if m.cache_read_tokens > 0}<span>{$tr.breakdown.tokensCache(formatTokens(m.cache_read_tokens))}</span>{/if}
+                  </div>
+                </div>
               </div>
-              <div class="sub-tokens"><span>{$tr.breakdown.tokensIn(formatTokens(m.input_tokens))}</span><span>{$tr.breakdown.tokensOut(formatTokens(m.output_tokens))}</span>{#if m.cache_read_tokens > 0}<span>{$tr.breakdown.tokensCache(formatTokens(m.cache_read_tokens))}</span>{/if}</div>
-            </div>
+            {/each}
           </div>
-          {/each}
         </div>
-      </div>
-    {/if}
-
-    <!-- Subagents row -->
-    <button
-      class="agent-row"
-      class:open={accordionStates.subagents}
-      onclick={() => toggleAccordion("subagents")}
-    >
-      <span class="ind"><span class="ind-shape"></span></span>
-      <span class="agent-bar" style="background:var(--scope-sub)"></span>
-      <span class="agent-name">{$tr.breakdown.subagents} <span class="agent-meta">{subagentStats.subagents.session_count}</span></span>
-      {#if subagentStats.subagents.top_models.length > 0}
-        <span class="agent-dots" class:hidden={accordionStates.subagents}>
-          {#each subagentStats.subagents.top_models as m}
-            <span class="agent-dot" style="background:{modelColor(m.model_key)}" title={m.display_name}></span>
-          {/each}
-        </span>
       {/if}
-      <span class="agent-cost">{byTokens ? formatTokens(subagentStats.subagents.tokens) : formatCost(subagentStats.subagents.cost)}</span>
-      <span class="agent-pct">{scopePercent(subagentStats.subagents, $chartMetric, totalTokens, subagentTotalTokens)?.toFixed(0) ?? "—"}%</span>
-    </button>
-    {#if accordionStates.subagents}
-      <div class="sub-group">
-        <div class="sub-inner">
-          {#each subagentStats.subagents.top_models as m}
-          <div class="sub-row">
-            <span class="sub-bar" style="background:{modelColor(m.model_key)}"></span>
-            <div class="sub-info">
-              <div class="sub-name-row">
-                <span class="sub-name">{m.display_name}</span>
-                <span class="sub-cost">{formatModelCost(m.cost, m.pricing_available, m.model_key, $tr)}</span>
-              </div>
-              <div class="sub-tokens"><span>{$tr.breakdown.tokensIn(formatTokens(m.input_tokens))}</span><span>{$tr.breakdown.tokensOut(formatTokens(m.output_tokens))}</span>{#if m.cache_read_tokens > 0}<span>{$tr.breakdown.tokensCache(formatTokens(m.cache_read_tokens))}</span>{/if}</div>
-            </div>
-          </div>
-          {/each}
-        </div>
-      </div>
-    {/if}
+    {/each}
 
     <!-- Per-scope change attribution -->
     {#if subagentStats.main.added_lines > 0 || subagentStats.main.removed_lines > 0 || subagentStats.subagents.added_lines > 0 || subagentStats.subagents.removed_lines > 0}
@@ -286,19 +185,23 @@
     {/if}
   {/if}
 
-  <!-- Projects section (Claude/Codex sessions grouped by git repository) -->
   {#if visibleProjects.length > 0}
-    <section class="projects">
+    <section class="projects" style:--row-count={visibleProjects.length}>
       <div class="bd-sep">
-        {$tr.breakdown.projects}<span>{projects.length}</span>
-        <span class="column-title">{byTokens ? msg("Token") : msg("费用")} {msg("/ 占比")}</span>
+        <div class="column-name">{$tr.breakdown.projects}<span>{projects.length}</span></div>
+        <span class="column-title">{msg("费用")}</span>
+        <span class="model-tokens">{msg("Token")}</span>
+        <span class="model-ratio">{byTokens ? msg("用量占比") : msg("费用占比")}</span>
       </div>
       {#each visibleProjects as project (projectKey(project))}
         {@const open = openProject === projectKey(project)}
         {@const series = projectSeries(project.path)}
         {@const value = byTokens ? project.tokens : project.cost}
+        {@const percent = sharePercent(value, projectsTotal)}
         <button
-          class="agent-row"
+          class="agent-row project-row"
+          class:by-tokens={byTokens}
+          style:--series={projectColor(series)}
           class:open
           aria-expanded={open}
           class:focused={series !== "project:other" && highlightedKey === series && value > 0}
@@ -310,37 +213,43 @@
           title={series === "project:other" ? project.path + msg(" · 图中归入其他项目") : project.path ?? $tr.breakdown.noWorkingDirectory}
         >
           <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg>
-          {#if $chartSegmentMode === "project"}
-            <span class="model-bar" style:background={project.path ? deviceColor(series) : "#9a9a9a"}></span>
-          {/if}
-          <span class="agent-name proj-name">{project.path ? project.name : $tr.breakdown.noProject} <span class="agent-meta">{msg("{0} 个会话", project.session_count)}</span></span>
-          <span class="agent-cost">{byTokens ? formatTokens(project.tokens) : !project.cost && project.tokens ? msg("未计价") : formatCost(project.cost)}</span>
-          <span class="agent-pct">{shareLabel(sharePercent(value, projectsTotal))}</span>
+          <span class="project-label">
+            <span class="model-bar" class:active={open}></span>
+            <span class="name-line">{project.path ? project.name : $tr.breakdown.noProject}</span>
+          </span>
+          <span class="model-cost" title={msg("官方价估算")}>{!project.cost && project.tokens ? msg("未计价") : formatCost(project.cost)}</span>
+          <span class="model-tokens" title={project.tokens.toLocaleString(intlLocale()) + msg(" Token")}>{formatTokens(project.tokens)}</span>
+          <span class="model-ratio">{shareLabel(percent)}</span>
+          <span class="project-meta">
+            {msg("{0} 个会话", project.session_count)}
+            {#if percent != null}
+              <span class="share"><i style:transform={"scaleX(" + percent / 100 + ")"}></i></span>
+            {/if}
+          </span>
         </button>
         {#if open}
           <div class="sub-group">
-            <div class="sub-inner">
-              {#each openSessions.slice(0, sessionLimit) as s (s.key)}
-                {@const session = sessionInfo(s)}
-                <button class="session-row"
-                  disabled={!session.agent || !session.id || !openSession}
-                  title={session.label + " · " + session.id}
-                  aria-label={msg("查看会话请求 ") + session.label + " · " + session.id}
-                  onclick={() => openSession?.(session.id, session.agent)}>
-                  <span class="session-name">{session.label}</span>
-                  <span>{$tr.breakdown.sessionTokens(formatTokens(s.tokens))}</span>
-                  <span>{!s.cost && s.tokens ? msg("未计价") : formatCost(s.cost)}</span>
-                  {#if s.subagent_cost > 0 && s.cost > 0}
-                    <small>{$tr.breakdown.subagentShare(((s.subagent_cost / s.cost) * 100).toFixed(0))}</small>
-                  {/if}
-                </button>
-              {/each}
-              {#if openSessions.length > sessionLimit}
-                <button class="sub-more" onclick={() => sessionLimit += sessionPageSize}>
-                  {msg("查看更多会话 · 剩余 {0} 个", openSessions.length - sessionLimit)}
-                </button>
-              {/if}
-            </div>
+            {#each openSessions.slice(0, sessionLimit) as s (s.key)}
+              {@const session = sessionInfo(s)}
+              <button class="session-row"
+                disabled={!session.agent || !session.id || !openSession}
+                title={session.label + " · " + session.id}
+                aria-label={msg("查看会话请求 ") + session.label + " · " + session.id}
+                onclick={() => openSession?.(session.id, session.agent)}>
+                <span class="session-name">{session.label}</span>
+                <span class="model-cost">{!s.cost && s.tokens ? msg("未计价") : formatCost(s.cost)}</span>
+                <span class="model-tokens" title={s.tokens.toLocaleString(intlLocale()) + msg(" Token")}>{formatTokens(s.tokens)}</span>
+                <span class="model-ratio">{shareLabel(sharePercent(byTokens ? s.tokens : s.cost, projectsTotal))}</span>
+                {#if s.subagent_cost > 0 && s.cost > 0}
+                  <small>{$tr.breakdown.subagentShare(((s.subagent_cost / s.cost) * 100).toFixed(0))}</small>
+                {/if}
+              </button>
+            {/each}
+            {#if openSessions.length > sessionLimit}
+              <button class="sub-more" onclick={() => sessionLimit += sessionPageSize}>
+                {msg("查看更多会话 · 剩余 {0} 个", openSessions.length - sessionLimit)}
+              </button>
+            {/if}
           </div>
         {/if}
       {/each}
@@ -383,7 +292,10 @@
           <span class="model-name" title={[name, info.labels, info.effort, info.tier].filter(Boolean).join(" · ")}>
             <span class="name-line">{name}</span>
             <small class="origin">{info.label}</small>
-            <small class="dense">{info.effort !== "—" ? info.effort + " · " : ""}{info.tier}</small>
+            <small class="dense">
+              {#if info.top?.effort}<EffortBadge value={info.top.effort} compact />{/if}
+              <span>{info.tier}</span>
+            </small>
           </span>
           <span class="effort-col">
             <EffortBadge value={info.top?.effort} />
@@ -405,46 +317,6 @@
       {/each}
     </section>
   {/if}
-
-  <!-- Devices section (only when SSH hosts configured) -->
-  {#if sortedDevices.length > 0}
-    <div class="bd-sep">{$tr.breakdown.devices}</div>
-
-    <button
-      class="agent-row"
-      class:open={accordionStates.devices}
-      onclick={() => toggleAccordion("devices")}
-    >
-      <span class="ind"><span class="ind-shape"></span></span>
-      <span class="agent-name">{$tr.breakdown.devices} <span class="agent-meta">{sortedDevices.length}</span></span>
-      <span class="agent-cost">{byTokens ? formatTokens(devicesTotal) : formatCost(devicesTotal)}</span>
-    </button>
-    {#if accordionStates.devices}
-      <div class="sub-group">
-        <div class="sub-inner">
-          {#each visibleDevices as device (device.device)}
-          <div class="device-row">
-            <span class="device-color-bar" style="background:{deviceColor(device.device)}"></span>
-            <button class="device-info" type="button" onclick={() => onDeviceSelect?.(device.device)}>
-              <span class="device-name-row">
-                <span class="device-name">{deviceNames.get(device.device) ?? device.device}</span>
-                {#if device.is_local}
-                  <span class="device-badge">{$tr.breakdown.thisDevice}</span>
-                {/if}
-                <span class="device-cost">{byTokens ? formatTokens(device.total_tokens) : formatCost(device.total_cost)}</span>
-              </span>
-            </button>
-          </div>
-          {/each}
-          {#if hasMoreDevices}
-            <button class="device-more" onclick={() => onShowAllDevices?.()} type="button">
-              {$tr.breakdown.moreDevices(sortedDevices.length - MAX_VISIBLE_DEVICES)}
-            </button>
-          {/if}
-        </div>
-      </div>
-    {/if}
-  {/if}
 </div>
 
 <style>
@@ -454,13 +326,13 @@
     gap: 14px;
     padding: 3px calc(var(--inset, 17px) - 7px) 8px;
   }
-  .models {
+  .projects, .models {
     display: grid;
     grid-template-columns: 18px minmax(0, 1fr) max-content max-content max-content;
     column-gap: 9px;
     font-variant-numeric: tabular-nums;
   }
-  .models .bd-sep, .model-row {
+  .projects .bd-sep, .models .bd-sep, .model-row {
     display: grid;
     grid-column: 1 / -1;
     grid-template-columns: subgrid;
@@ -470,7 +342,7 @@
   }
   .column-name { grid-column: 1 / 3; min-width: 0; }
   .column-name span { margin-left: 7px; }
-  .models .column-title, .model-cost, .model-tokens, .model-ratio { text-align: right; }
+  .column-title, .model-cost, .model-tokens, .model-ratio { text-align: right; }
   .models .bd-sep .model-ratio, .model-row .model-ratio { grid-column: -2; }
 
   .bd-sep {
@@ -491,7 +363,6 @@
     font-size: var(--fs-small);
     color: var(--t3);
   }
-  .column-title { margin-left: auto; }
   .chevron {
     flex: 0 0 12px;
     width: 12px;
@@ -512,7 +383,34 @@
   }
   .agent-row:hover, .agent-row.focused { background: var(--surface-2); }
   .agent-bar { width: 2.5px; height: 14px; border-radius: 1.5px; flex-shrink: 0; }
-  .proj-name { overflow-wrap: anywhere; }
+  .projects .project-row {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    gap: 5px 9px;
+    min-height: clamp(54px, (100cqh - 260px) / var(--row-count), 68px);
+    align-content: center;
+    border-radius: 0;
+  }
+  .project-row + .project-row { border-top: 1px solid var(--border-subtle); }
+  .project-row.open { background: var(--surface-2); }
+  .project-label { display: flex; min-width: 0; align-items: center; gap: 7px; }
+  .project-meta {
+    display: grid;
+    grid-template-columns: minmax(68px, max-content) minmax(0, 1fr);
+    grid-column: 2 / -1;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+    color: var(--t3);
+    font-size: var(--fs-small);
+  }
+  .project-meta .share { height: 4px; }
+  .projects .sub-group, .session-row {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+  }
   .agent-name {
     font: 400 var(--fs-label)/1.2 var(--font-ui);
     color: var(--t2); flex: 1; min-width: 0;
@@ -587,8 +485,8 @@
   }
 
   .session-row {
-    display: grid; grid-template-columns: minmax(0, 1fr) 86px 75px; align-items: center;
-    gap: 4px; padding: 7px 7px 7px 22px; width: 100%; border: none; border-radius: 5px;
+    align-items: center;
+    padding: 8px 7px; width: 100%; border: none; border-radius: 5px;
     font: 400 var(--fs-small)/1.35 var(--font-ui); text-align: right; font-variant-numeric: tabular-nums;
     color: var(--t2); background: transparent; cursor: var(--cursor-action);
     transition: background-color var(--t-fast), color var(--t-fast);
@@ -596,9 +494,9 @@
   .session-row:disabled { cursor: default; }
   .session-row:not(:disabled):hover, .session-row:focus-visible { background: var(--surface-2); color: var(--tide); }
   .session-row small { grid-column: 1 / -1; color: var(--t3); }
-  .session-name { white-space: nowrap; text-align: left; overflow: hidden; text-overflow: ellipsis; }
-  .proj-name .agent-meta { white-space: nowrap; }
+  .session-name { grid-column: 2; white-space: nowrap; text-align: left; overflow: hidden; text-overflow: ellipsis; }
   .sub-more {
+    grid-column: 1 / -1;
     padding: 8px 7px 8px 22px;
     font: 500 var(--fs-small)/1.2 var(--font-ui); color: var(--tide);
     background: transparent; border: 0; cursor: var(--cursor-action);
@@ -613,42 +511,6 @@
   .ch-scope { color: var(--t4); }
   .ch-plus { color: var(--ch-plus); }
   .ch-minus { color: var(--ch-minus); }
-
-  /* ── Device rows ── */
-  .device-row {
-    display: flex; align-items: center;
-    width: 100%; min-height: 28px; padding: 4px 7px 4px 24px; gap: 4px;
-    border: none; background: none; border-radius: 6px; cursor: var(--cursor-action);
-    font: inherit; color: inherit; text-align: left;
-    transition: background var(--t-fast) ease;
-  }
-  .device-row:hover { background: var(--surface-2); }
-
-  .device-color-bar { width: 2px; height: 14px; border-radius: 1px; flex-shrink: 0; }
-  .device-info {
-    flex: 1; min-width: 0;
-    border: none; background: none; cursor: var(--cursor-action);
-    font: inherit; color: inherit; text-align: left; padding: 0;
-    -webkit-app-region: no-drag;
-  }
-  .device-name-row { display: flex; align-items: center; gap: 4px; }
-  .device-name { font: 400 var(--fs-small)/1.2 var(--font-ui); color: var(--t2); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .device-badge {
-    font: 500 var(--fs-fine)/1 var(--font-ui); color: var(--t4);
-    background: var(--surface-hover, rgba(128,128,128,0.1));
-    padding: 1px 4px; border-radius: 3px; flex-shrink: 0;
-
-  }
-  .device-cost { font: 500 var(--fs-small)/1.2 var(--font-ui); color: var(--t1); flex-shrink: 0; font-variant-numeric: tabular-nums; }
-  .device-more {
-    display: block; width: 100%; padding: 4px 7px 4px 24px;
-    border: none; background: none; cursor: var(--cursor-action);
-    font: 400 var(--fs-fine)/1.2 var(--font-ui); color: var(--t3);
-    text-align: left;
-    transition: color var(--t-fast) ease;
-    -webkit-app-region: no-drag;
-  }
-  .device-more:hover { color: var(--t2); }
 
   /* ── Model rows ── */
   .model-row {
@@ -674,7 +536,9 @@
     font: 400 var(--fs-small)/1.2 var(--font-ui);
     color: var(--t3);
   }
-  .model-name .dense, .effort-col .dual { display: block; margin: 3px 0 0; }
+  .model-name .dense { display: flex; align-items: center; gap: 6px; margin-top: 3px; }
+  .model-name .dense > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .effort-col .dual { display: block; margin-top: 3px; }
   .tier-col, .effort-col, .separate, .origin { display: none; }
   .model-row .effort-col, .model-row .tier-col { color: var(--t2); font-size: var(--fs-body); }
   .model-ratio {
@@ -739,7 +603,7 @@
     font: 400 var(--fs-small)/1.2 var(--font-ui);
     font-variant-numeric: tabular-nums;
   }
-  .model-row.by-tokens .model-tokens, .model-row:not(.by-tokens) .model-cost {
+  .by-tokens .model-tokens, :is(.model-row, .project-row):not(.by-tokens) .model-cost {
     font: 500 var(--fs-label)/1.2 var(--font-ui);
     color: var(--t1);
   }

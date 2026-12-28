@@ -19,7 +19,7 @@ export const activeProvider = writable<UsageProvider>("all");
 export const activePeriod = remember<UsagePeriod>("tide-period", ["5h", "day", "week", "month", "year"], "day");
 export const activeOffset = writable<number>(0);
 export const chartMode = remember("tide-chart", ["bar", "line", "pie"] as const, "bar");
-export const chartSegmentMode = remember("tide-group", ["model", "agent", "project", "device"] as const, "model");
+export const chartSegmentMode = remember("tide-group", ["model", "agent", "project"] as const, "model");
 export const chartMetric = remember("tide-metric", ["cost", "tokens"] as const, "tokens");
 /** 折线图是否绘制各时段合计。 */
 export const chartShowTotal = writable(true);

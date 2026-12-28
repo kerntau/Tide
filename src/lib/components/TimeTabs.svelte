@@ -18,8 +18,7 @@
   let activeIdx = $derived(Math.max(tabs.findIndex((t) => t.value === active), 0));
 </script>
 
-<div class="tabbar tabs">
-  <div class="tabbar-thumb" style="width: calc((100% - 2 * var(--tabbar-inset)) / {tabs.length}); transform: translateX({activeIdx * 100}%)"></div>
+<div class="tabbar tabs" style:--segments={tabs.length} style:--index={activeIdx}>
   {#each tabs as tab}
     <button
       class:on={active === tab.value}
@@ -33,21 +32,20 @@
 </div>
 
 <style>
-  /* Look: .tabbar in app.css. */
-  .tabs {
-    margin: 0;
-    width: min(100%, clamp(390px, 35vw, 480px));
-    --tabbar-radius: 8px;
-    --tabbar-inset: 3px;
-    --tabbar-track: var(--surface);
-    --tabbar-thumb: color-mix(in srgb, var(--accent) 10%, transparent);
-    border: 1px solid var(--border);
-  }
-  .tabs > button {
-    padding: 8px 4px;
-    font-size: var(--fs-body);
+  .tabs { width: min(100%, clamp(390px, 35vw, 480px)); }
+  button {
+    position: relative;
+    flex: 1;
+    height: 27px;
+    background: none;
+    border: 0;
+    border-radius: var(--tabbar-thumb-radius);
     color: var(--t2);
+    cursor: var(--cursor-action);
+    white-space: nowrap;
+    font: 500 var(--fs-label)/1.2 var(--font-ui);
+    transition: color var(--t-fast);
   }
-  .tabs > button.on { font-weight: 600; }
-  .tabs > button:hover { color: var(--t1); }
+  button:hover { color: var(--t1); }
+  button.on { color: var(--tide); font-weight: 600; }
 </style>

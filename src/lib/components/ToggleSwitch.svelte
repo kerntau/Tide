@@ -1,76 +1,42 @@
 <script lang="ts">
-  interface Props {
+  let { checked, label, disabled = false, onChange }: {
     checked: boolean;
-    /** On colour; omitted means --control-on. */
-    color?: string;
-    /** Accessible name: the setting this switch controls. */
     label: string;
+    disabled?: boolean;
     onChange: (checked: boolean) => void;
-  }
-
-  let { checked, color, label, onChange }: Props = $props();
+  } = $props();
 </script>
 
-<button
-  class="toggle"
-  class:on={checked}
-  style:--control-on={color}
-  onclick={() => onChange(!checked)}
-  role="switch"
-  aria-checked={checked}
-  aria-label={label}
->
-  <div class="knob"></div>
-</button>
+<button type="button" class="toggle" role="switch" aria-checked={checked} aria-label={label}
+  {disabled} onclick={() => onChange(!checked)}></button>
 
 <style>
-  /* Look comes from the --switch-* tokens in app.css. */
+  /* 开关图形保持紧凑，点击区域和同排按钮等高。 */
   .toggle {
-    --knob: calc(var(--switch-h) - 2 * var(--switch-inset));
-    --travel: calc(var(--switch-w) - var(--switch-h));
-    width: var(--switch-w);
-    height: var(--switch-h);
-    border-radius: calc(var(--switch-h) / 2);
-    background: var(--switch-track);
-    border: none;
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: var(--tool-height);
+    border: 0;
+    border-radius: var(--tide-control);
+    background: transparent;
     cursor: var(--cursor-action);
-    position: relative;
-    transition: background var(--t-normal) ease, box-shadow var(--t-normal) ease;
-    flex-shrink: 0;
-    box-shadow: var(--switch-edge);
-    backdrop-filter: var(--control-blur);
-    -webkit-backdrop-filter: var(--control-blur);
   }
-  .toggle.on {
-    background: color-mix(in srgb, var(--control-on) var(--switch-on-mix), transparent);
+  .toggle::before, .toggle::after {
+    content: "";
+    grid-area: 1 / 1;
+    border-radius: 12px;
+    transition: transform var(--t-normal) var(--ease-out), background-color var(--t-fast), box-shadow var(--t-fast);
   }
-  .toggle:hover {
-    box-shadow: var(--switch-edge), 0 0 0 2px var(--switch-hover);
-  }
-  .toggle.on:hover {
-    box-shadow: var(--switch-edge), 0 0 0 2px color-mix(in srgb, var(--control-on) 25%, transparent);
-  }
-  .toggle:hover .knob {
-    transform: scale(1.05);
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
-  }
-  .toggle.on:hover .knob {
-    transform: translateX(var(--travel)) scale(1.05);
-  }
-  .knob {
-    width: var(--knob);
-    height: var(--knob);
-    border-radius: 50%;
-    background: var(--switch-knob);
-    position: absolute;
-    top: var(--switch-inset);
-    left: var(--switch-inset);
-    transition: transform var(--t-normal) var(--ease-out),
-                background var(--t-normal) ease,
-                box-shadow var(--t-normal) ease;
-    box-shadow: var(--switch-knob-shadow);
-  }
-  .toggle.on .knob {
-    transform: translateX(var(--travel));
+  .toggle::before { width: 30px; height: 18px; background: light-dark(#929cab, #677281); }
+  .toggle::after { width: 14px; height: 14px; background: white; box-shadow: 0 1px 3px #06102630; transform: translateX(-6px); }
+  .toggle[aria-checked="true"]::before { background: light-dark(var(--tide), #3977ce); }
+  .toggle[aria-checked="true"]::after { transform: translateX(6px); }
+  .toggle:hover::before { box-shadow: 0 0 0 3px var(--surface-press); }
+  @media (forced-colors: active) {
+    .toggle::before { border: 1px solid ButtonText; }
+    .toggle::after { background: ButtonText; }
+    .toggle[aria-checked="true"]::before { background: Highlight; }
+    .toggle[aria-checked="true"]::after { background: HighlightText; }
   }
 </style>

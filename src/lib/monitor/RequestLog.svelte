@@ -8,7 +8,7 @@
   import type { HistoryPage, HistoryQuery } from "./types";
   import Icon from "./Icon.svelte";
   import Mark from "./Mark.svelte";
-  import { activityLabels, agentName, fmtInt, fmtCost, fmtTime, totalTokens, type Currency, type Snapshot, type RequestRow, type RequestWindow } from "./types";
+  import { activityLabels, agentName, fmtInt, fmtCost, fmtLatency, fmtTime, totalTokens, type Currency, type Snapshot, type RequestRow, type RequestWindow } from "./types";
   import {
     REQUEST_LOG_COLUMNS, resolveRequestLogColumns, requestLogPinnedStart, setRequestLogColumn,
     TOGGLEABLE_REQUEST_LOG_COLUMNS, formatCompact, hitRate, failed, modelName,
@@ -292,8 +292,7 @@
 
   function duration(ms: number | null, estimated: boolean) {
     if (ms == null) return "—";
-    const value = ms < 1000 ? ms + " ms" : Number((ms / 1000).toFixed(ms >= 10000 ? 0 : 1)) + msg(" 秒");
-    return (estimated ? "≈" : "") + value;
+    return (estimated ? "≈" : "") + fmtLatency(ms, true);
   }
 
 </script>
@@ -337,41 +336,63 @@
       </div>
     </div>
   </div>
-  <div class="toolbar" class:dated={range === "day"}>
-    <label class="search">
-      <Icon name="search" size={16} />
-      <input bind:this={searchInput} type="search" aria-label={msg("搜索请求")} placeholder={msg("搜索模型、供应商、项目或会话")} bind:value={filter} oninput={() => changePage(0)} />
-    </label>
-    <select class="agent-filter" aria-label={msg("筛选 Agent")} bind:value={agent} onchange={() => { exactSession = ""; model = ""; clearBand(); }}>
-      <option value="">{msg("全部 Agent")}</option>
-      {#each agents as id}<option value={id}>{agentName(id)}</option>{/each}
-    </select>
-    <select class="model-filter" aria-label={msg("筛选模型")} bind:value={model} onchange={clearBand}>
-      <option value="">{msg("全部模型")}</option>
-      {#each models as name}<option value={name}>{modelName(name)}</option>{/each}
-    </select>
-    <select class="range-filter" class:bounded={!!interval} aria-label={msg("筛选记录时间范围")}
-      title={interval ? localDate.format(interval.since * 1000) + msg(" 至 ") + localDate.format((interval.until - 1) * 1000) : undefined} bind:value={range} onchange={(event) => {
-      if (event.currentTarget.value !== "interval") interval = null;
-      if (event.currentTarget.value === 'day' && !date) date = todayKey
-      changePage(0)
-    }}>
-      {#if interval}<option value="interval">{intervalLabel}</option>{/if}
-      <option value="recent">{msg("最近 500 条")}</option>
-      <option value="all">{msg("全部历史")}</option>
-      <option value="day">{msg("指定日期")}</option>
-      <option value="600">{msg("近 10 分钟")}</option>
-      <option value="3600">{msg("近 1 小时")}</option>
-      <option value="today">{msg("今日")}</option>
-    </select>
-    {#if range === 'day'}
-      <input class="date" type="date" max={todayKey} aria-label={msg("选择用量日期")} bind:value={date} onchange={() => changePage(0)} />
-    {/if}
+  <div class="log-tools" class:dated={range === "day"}>
+    <div class="toolbar">
+      <label class="search">
+        <Icon name="search" size={16} />
+        <input bind:this={searchInput} type="search" aria-label={msg("搜索请求")} placeholder={msg("搜索请求")} title={msg("搜索模型、供应商、项目或会话")} bind:value={filter} oninput={() => changePage(0)} />
+      </label>
+      <select class="agent-filter" title={agent ? agentName(agent) : msg("全部 Agent")} aria-label={msg("筛选 Agent")} bind:value={agent} onchange={() => { exactSession = ""; model = ""; clearBand(); }}>
+        <option value="">{msg("全部 Agent")}</option>
+        {#each agents as id}<option value={id}>{agentName(id)}</option>{/each}
+      </select>
+      <select class="model-filter" title={model ? modelName(model) : msg("全部模型")} aria-label={msg("筛选模型")} bind:value={model} onchange={clearBand}>
+        <option value="">{msg("全部模型")}</option>
+        {#each models as name}<option value={name}>{modelName(name)}</option>{/each}
+      </select>
+      <select class="range-filter" class:bounded={!!interval} aria-label={msg("筛选记录时间范围")}
+        title={interval ? localDate.format(interval.since * 1000) + msg(" 至 ") + localDate.format((interval.until - 1) * 1000) : undefined} bind:value={range} onchange={(event) => {
+        if (event.currentTarget.value !== "interval") interval = null;
+        if (event.currentTarget.value === 'day' && !date) date = todayKey
+        changePage(0)
+      }}>
+        {#if interval}<option value="interval">{intervalLabel}</option>{/if}
+        <option value="recent">{msg("最近 500 条")}</option>
+        <option value="all">{msg("全部历史")}</option>
+        <option value="day">{msg("指定日期")}</option>
+        <option value="600">{msg("近 10 分钟")}</option>
+        <option value="3600">{msg("近 1 小时")}</option>
+        <option value="today">{msg("今日")}</option>
+      </select>
+      {#if range === 'day'}
+        <input class="date" type="date" max={todayKey} aria-label={msg("选择用量日期")} bind:value={date} onchange={() => changePage(0)} />
+      {/if}
+    </div>
+    <div class="diagnostics" role="group" aria-label={msg("按记录状态筛选")}>
+      {#if interval?.band}
+        <button class="band-filter" onclick={clearBand} title={msg("取消强度与计费档筛选")}>
+          {#if interval.band.effort}<EffortBadge value={interval.band.effort} />{:else}{msg("未记录强度")}{/if}
+          {priceBand(interval.band.rate)}
+          <Icon name="close" size={12} />
+        </button>
+      {/if}
+      <button aria-pressed={!issue} onclick={() => { issue = ""; changePage(0); }}>{msg("全部状态")}</button>
+      {#each issues as [key, label]}
+        {@const amount = result?.issues[key] ?? 0}
+        {#if amount || issue === key || key === "failed" || key === "slow"}
+          <button class={key} aria-pressed={issue === key} title={info[key]} disabled={!amount && issue !== key}
+            onclick={() => { issue = issue === key ? "" : key; changePage(0); }}>
+            {label} <b>{fmtInt(amount)}</b>
+          </button>
+        {/if}
+      {/each}
+      {#if filtering}<button class="clear" onclick={resetFilters}><Icon name="close" size={13} />{msg("清除筛选")}</button>{/if}
+    </div>
     <div class="presentation">
-      <button class="density" aria-pressed={compact} onclick={() => {
+      <button class="density" aria-pressed={compact} title={compact ? msg("标准行高") : msg("紧凑行高")} onclick={() => {
         compact = !compact
         localStorage.setItem('tokenmonitor.density', compact ? 'compact' : 'normal')
-      }}>{compact ? msg("标准行高") : msg("紧凑行高")}</button>
+      }}>{msg("紧凑行高")}</button>
       <button class="picker" popovertarget="log-columns"><Icon name="columns" size={16} />{msg("显示列")}<Icon name="down" size={14} /></button>
     </div>
     <div class="menu" id="log-columns" popover="auto">
@@ -381,26 +402,6 @@
           onchange={() => updateColumns(setRequestLogColumn(overrides, column.id, !columns.includes(column.id), tableWidth))} />{labels[column.id]}</label>
       {/each}
     </div>
-  </div>
-  <div class="diagnostics" role="group" aria-label={msg("按记录状态筛选")}>
-    {#if interval?.band}
-      <button class="band-filter" onclick={clearBand} title={msg("取消强度与计费档筛选")}>
-        {#if interval.band.effort}<EffortBadge value={interval.band.effort} />{:else}{msg("未记录强度")}{/if}
-        {priceBand(interval.band.rate)}
-        <Icon name="close" size={12} />
-      </button>
-    {/if}
-    <button aria-pressed={!issue} onclick={() => { issue = ""; changePage(0); }}>{msg("全部状态")}</button>
-    {#each issues as [key, label]}
-      {@const amount = result?.issues[key] ?? 0}
-      {#if amount || issue === key || key === "failed" || key === "slow"}
-        <button class={key} aria-pressed={issue === key} title={info[key]} disabled={!amount && issue !== key}
-          onclick={() => { issue = issue === key ? "" : key; changePage(0); }}>
-          {label} <b>{fmtInt(amount)}</b>
-        </button>
-      {/if}
-    {/each}
-    {#if filtering}<button class="clear" onclick={resetFilters}><Icon name="close" size={13} />{msg("清除筛选")}</button>{/if}
   </div>
   {#if exactSession}
     <div class="trace panel" data-agent={agent}>
@@ -637,7 +638,7 @@
 <style>
   .ledger { display: flex; flex-direction: column; min-width: 0; height: 100%; font-size: 13px }
   .diagnostics, .diagnostics button, .trace, .segments, .follow { display: flex; align-items: center }
-  .diagnostics { flex-shrink: 0; gap: 4px; padding: 0 0 9px; color: var(--secondary); font-size: 12px; white-space: nowrap; overflow-x: auto }
+  .diagnostics { grid-area: status; gap: 4px; flex-wrap: wrap; white-space: nowrap }
   .diagnostics button, .follow { gap: 6px; padding: 4px 8px; font-weight: 500; border-radius: 6px; transition: background-color .14s, color .14s }
   .diagnostics b { font-size: 11px; font-weight: 600; color: var(--secondary) }
   .diagnostics .band-filter { background: var(--soft); color: var(--ink) }
@@ -668,8 +669,19 @@
   .spend strong, .cost { color: var(--ink) }
   .spend button:hover span, .link, .open:hover, .direction { color: var(--accent) }
   .toolbar, .check, .picker, .search, .pager, .agent, .step, header, .identity { display: flex; align-items: center; gap: 10px }
-  .toolbar { flex-wrap: wrap; padding: 9px 0; gap: 7px; color: var(--secondary); font-size: var(--label) }
-  .presentation { margin-left: auto; display: flex; gap: 8px; white-space: nowrap }
+  .log-tools {
+    display: grid;
+    grid-template: "filters display" auto "status status" auto / minmax(0, 1fr) auto;
+    flex: none;
+    align-items: center;
+    gap: 7px;
+    padding-block: 9px;
+    color: var(--secondary);
+    font-size: var(--label);
+  }
+  .toolbar { grid-area: filters; gap: 7px; }
+  .presentation { grid-area: display; display: flex; gap: 8px; white-space: nowrap; }
+  .log-tools.dated { grid-template-areas: "filters filters" "status display"; }
   .search, select, .date, .picker, .step, .density, .jump input { background: var(--paper); border: 1px solid var(--line); border-radius: var(--tabbar-radius); padding: 0 10px; font: inherit; cursor: var(--cursor-action); color: var(--secondary); height: 29px }
   .jump input { width: 62px; padding: 0 5px; text-align: center; height: 28px }
   select { text-overflow: ellipsis }
@@ -680,12 +692,15 @@
   .date { max-width: 145px }
   .density:hover, .density[aria-pressed="true"] { color: var(--accent); background: var(--soft); border-color: color-mix(in srgb, var(--accent) 36%, var(--line)) }
   .picker { anchor-name: --columns; gap: 7px; white-space: nowrap }
-  .search { flex: 1 1 169px; max-width: clamp(248px, 23vw, 390px); cursor: text; color: var(--muted) }
+  .picker :global(svg:last-child) { transition: transform var(--t-normal) var(--ease-out); }
+  .log-tools:has(#log-columns:popover-open) .picker :global(svg:last-child) { transform: rotate(180deg); }
+  .search { min-width: 0; flex: 1; max-width: clamp(248px, 23vw, 390px); cursor: text; color: var(--muted) }
+  .search :global(svg) { flex: none; }
   .search input { width: 100%; min-width: 0; font: inherit; outline: none; color: var(--ink); background: transparent; border: 0 }
   .search input::placeholder { color: var(--muted) }
   .search:focus-within { border-color: var(--accent) }
   .picker:hover, .step:enabled:hover, select:hover { color: var(--ink); border-color: var(--muted) }
-  .check { gap: 7px; cursor: pointer; white-space: nowrap }
+  .check { gap: 7px; min-height: 24px; cursor: var(--cursor-action); white-space: nowrap }
   .check input { margin: 0; accent-color: var(--accent); cursor: pointer; width: 14px; height: 14px }
   .link { white-space: nowrap }
   .link:hover { text-decoration: underline }
@@ -795,10 +810,12 @@
   dd { margin: 0; overflow-wrap: anywhere }
   dd .link { max-width: 100%; white-space: normal; text-align: left; overflow-wrap: anywhere }
   @container monitor (max-width: 1030px) {
-    .toolbar { gap: 6px; padding: 8px 0 }
+    .log-tools { grid-template-areas: "filters filters" "status display"; padding-block: 8px; gap: 6px; }
+    .toolbar { gap: 6px; }
+    .toolbar .search { max-width: none; }
+    .presentation { gap: 6px; }
     .toolbar select, .density, .picker { padding-inline: 6px }
     .pager { gap: 10px; font-size: 12px }
-    .dated .search { flex-basis: 210px }
   }
   @container monitor (max-width: 885px) {
     .diagnostics { gap: 1px }
@@ -816,8 +833,6 @@
     .with-effort + .response-model { display: none; }
     td, th { padding-inline: 5px }
     .col-time { padding-left: 10px }
-    .search { flex-basis: 150px }
-    .toolbar { font-size: 12px }
     .agent-filter { width: 108px }
     .range-filter { width: 103px }
     .picker { gap: 4px }
@@ -826,7 +841,7 @@
   }
   @media (max-height: 680px) {
     .summary { padding-block: 10px }
-    .toolbar { padding-block: 8px }
+    .log-tools { padding-block: 7px }
     .pager { padding-top: 8px }
   }
 </style>

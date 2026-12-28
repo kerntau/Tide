@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ChartBucket } from "../types/index.js";
-import { chartRequestWindow, filterVisibleChartBuckets, getXAxisLabels, shouldHideFutureBucket } from "./chartBuckets.js";
+import { chartRequestWindow, filterVisibleChartBuckets, getXAxisTicks, shouldHideFutureBucket } from "./chartBuckets.js";
 
 function bucket(label: string, sortKey?: string): ChartBucket {
   return {
@@ -88,7 +88,7 @@ describe("chartBuckets", () => {
     expect(shouldHideFutureBucket("not-a-date", "month", 0, now)).toBe(false);
   });
 
-  it("derives axis labels from the visible bucket list", () => {
+  it("时段刻度随宽度变化，保留首尾并与柱中心或折线数据点对齐", () => {
     const visibleBuckets = [
       bucket("Apr 1"),
       bucket("Apr 2"),
@@ -98,9 +98,14 @@ describe("chartBuckets", () => {
       bucket("Apr 6"),
     ];
 
-    expect(getXAxisLabels(visibleBuckets)).toEqual(["Apr 1", "Apr 4", "Apr 6"]);
-    expect(getXAxisLabels([bucket("Apr 1"), bucket("Apr 5")])).toEqual(["Apr 1", "Apr 5"]);
-    expect(getXAxisLabels([bucket("Apr 5")])).toEqual(["Apr 5"]);
+    expect(getXAxisTicks(visibleBuckets, 210, true)).toEqual([
+      { label: "Apr 1", position: 0 }, { label: "Apr 4", position: 0.6 }, { label: "Apr 6", position: 1 },
+    ]);
+    expect(getXAxisTicks([bucket("Apr 1"), bucket("Apr 5")], 120, false)).toEqual([
+      { label: "Apr 1", position: 0.25 }, { label: "Apr 5", position: 0.75 },
+    ]);
+    expect(getXAxisTicks([bucket("Apr 5")], 0, true)).toEqual([{ label: "Apr 5", position: 0.5 }]);
+    expect(getXAxisTicks([], 800, false)).toEqual([]);
   });
 });
 

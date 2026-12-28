@@ -20,7 +20,7 @@
   };
   const blank: Day = { tokens: 0, records: 0, sessions: 0, cost: null, lead: "", max: 0, sources: 0 };
   const weekdays = $derived(isEnglish()
-    ? ["M", "T", "W", "T", "F", "S", "S"] : ["一", "二", "三", "四", "五", "六", "日"]);
+    ? ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] : ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]);
   const monthFormat = $derived(new Intl.DateTimeFormat(intlLocale(), { month: "short", timeZone: "UTC" }));
   const dayMs = 86400000;
   let hovered = $state("");
@@ -203,7 +203,7 @@
   .viewport { overflow-x: auto; padding: 3px; scrollbar-width: thin }
   .grid {
     display: grid;
-    grid-template-columns: 19px repeat(var(--weeks), minmax(8px, 1fr));
+    grid-template-columns: 29px repeat(var(--weeks), minmax(8px, 1fr));
     grid-template-rows: 18px repeat(7, clamp(14px, 1.45cqw, 19px));
     gap: clamp(3px, .3cqw, 5px);
   }

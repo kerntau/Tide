@@ -127,7 +127,7 @@
       <div>
         <span>{msg("运行中 Agent")}</span>
         <strong>{agents.filter((agent) => agent.running).length}<small> / {agents.length}</small></strong>
-        <p>{msg("{0} 个进程", processes.length)} · CPU {cpu} · {fmtMemory(memory)}</p>
+        <p>{msg("{0} 个进程", processes.length)} · CPU {cpu} · <span>{fmtMemory(memory)}</span></p>
       </div>
       <div>
         <span title={msg("近 60 秒有活动的会话")}>{msg("活跃会话")}

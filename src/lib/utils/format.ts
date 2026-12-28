@@ -231,6 +231,11 @@ export function deviceColor(alias: string): string {
   return DEVICE_COLOR_PALETTE[idx];
 }
 
+/** 图表和明细共用项目配色，未归属项目用中性色。 */
+export function projectColor(key: string): string {
+  return key === "project:none" ? "#9a9a9a" : deviceColor(key);
+}
+
 // ── Device display names ──
 // A device's raw name (`DeviceSummary.device` / a chart segment's device key)
 // doubles as its identity — used for color, selection, sync, and IPC — so it is

@@ -121,14 +121,18 @@ export function filterVisibleChartBuckets(
   return buckets.filter((bucket) => !shouldHideFutureBucket(bucket.sort_key, period, offset, now));
 }
 
-export function getXAxisLabels(buckets: Array<Pick<ChartBucket, "label">>): string[] {
-  if (buckets.length === 0) return [];
-  if (buckets.length === 1) return [buckets[0].label];
-  if (buckets.length <= 4) return [buckets[0].label, buckets[buckets.length - 1].label];
+/** 柱图取等宽区间的中心，折线图两端对齐绘图区，单点始终居中。 */
+export function bucketCenter(index: number, count: number, line: boolean): number {
+  if (count <= 1) return 0.5;
+  return line ? index / (count - 1) : (index + 0.5) / count;
+}
 
-  return [
-    buckets[0].label,
-    buckets[Math.floor(buckets.length / 2)].label,
-    buckets[buckets.length - 1].label,
-  ];
+/** 按可用宽度均匀取刻度。窄窗也保留实际时段的起止标签。 */
+export function getXAxisTicks(buckets: Pick<ChartBucket, "label">[], width: number, line: boolean) {
+  const count = buckets.length;
+  const visible = Math.min(count, Math.max(2, Math.floor(width / 70)));
+  return Array.from({ length: visible }, (_, tick) => {
+    const index = Math.round(tick * (count - 1) / Math.max(1, visible - 1));
+    return { label: buckets[index].label, position: bucketCenter(index, count, line) };
+  });
 }

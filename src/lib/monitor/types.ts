@@ -324,10 +324,16 @@ export function fmtTime(ts: number): string {
   return localClock.format(ts * 1000);
 }
 
-/** 将日志记录的毫秒耗时转换成易读单位。 */
-export function fmtLatency(ms: number | null): string {
+/** 耗时满一分钟时改用分秒或时分，紧凑模式用于请求表格。 */
+export function fmtLatency(ms: number | null, compact = false): string {
   if (ms == null) return "—";
-  return ms < 1000 ? Math.round(ms) + " ms" : (ms / 1000).toFixed(2) + " s";
+  if (ms < 1000) return Math.round(ms) + " ms";
+  if (ms >= 60_000) {
+    const value = fmtDuration(Math.round(ms / 1000));
+    return compact ? value.replaceAll(" ", "") : value;
+  }
+  const seconds = Number((ms / 1000).toFixed(compact && ms < 10_000 ? 1 : compact ? 0 : 2));
+  return seconds + (isEnglish() ? " s" : " 秒");
 }
 
 /** 将运行时长按秒、分或小时显示。 */

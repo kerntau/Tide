@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { effortLabel, modelWithoutEffort, hitRate, displayModel, providerName, modelGroup, modelRoute, requestTotals, feeLines, priceBand, priceRule } from "./requestLog";
-import { fmtPercent, type RequestRow } from "./types";
+import { fmtLatency, fmtPercent, type RequestRow } from "./types";
 
 function response(provider: string | null, cost: number | null): RequestRow {
   return {
@@ -86,4 +86,12 @@ it("命中按输入总量加权，区分未采样、近似边界与完全命中"
   expect(fmtPercent(0.0001)).toBe("<0.1%");
   expect(fmtPercent(1)).toBe("100.0%");
   expect(fmtPercent(0)).toBe("0.0%");
+});
+
+it("按显示空间格式化耗时，长请求保留分秒或时分，缺失值不当成零", () => {
+  expect(fmtLatency(null)).toBe("—");
+  expect(fmtLatency(760)).toBe("760 ms");
+  expect(fmtLatency(5080)).toBe("5.08 秒");
+  expect(fmtLatency(85000, true)).toBe("1分25秒");
+  expect(fmtLatency(4006070)).toBe("1 小时 6 分");
 });

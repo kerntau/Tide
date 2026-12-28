@@ -1,7 +1,21 @@
-import { agentName, type RequestWindow } from "../monitor/types";
+import { agentName, totalTokens, type DailyUsage, type RequestWindow } from "../monitor/types";
 import type { DeviceSummary, ModelRateSummary, ModelSummary, ProfileUsage, ProjectUsage, ScopeUsageSummary } from "../types/index.js";
 
 export type BreakdownMetric = "cost" | "tokens";
+
+/** 空时段下按本地日历归并最近三天的实际用量，日期差按整日计算，避开夏令时。 */
+export function recentUsageDays(rows: DailyUsage[], provider: string, today: string) {
+  const days = new Map<string, number>();
+  for (const { agent, day, usage } of rows) {
+    if ((provider !== "all" && agent !== provider) || day > today) continue;
+    const tokens = totalTokens(usage);
+    if (tokens > 0) days.set(day, (days.get(day) ?? 0) + tokens);
+  }
+  const anchor = Date.parse(today);
+  return [...days.keys()].sort().slice(-3).reverse().map((day) => ({
+    day, tokens: days.get(day)!, offset: (Date.parse(day) - anchor) / 86_400_000,
+  }));
+}
 
 /** 显示名称只用于阅读，追溯需要原始型号和供应商。 */
 export type UsageVariant = ModelRateSummary & {
@@ -37,9 +51,10 @@ export function usageGroups(models: ModelSummary[], byAgent: boolean, metric: Br
     }
   }
   // 主行展示实际存在的最高用量组合，避免把不同模型的强度和单价拼在一起。
-  const compare = (a: UsageVariant, b: UsageVariant) => b[metric] - a[metric] || b.tokens - a.tokens;
+  type Amount = Pick<UsageVariant, "tokens" | "cost">;
+  const compare = (a: Amount, b: Amount) => b[metric] - a[metric] || b.tokens - a.tokens;
   for (const row of rows.values()) row.variants.sort(compare);
-  return [...rows.values()];
+  return [...rows.values()].sort(compare);
 }
 
 /** 保留未记录字段的空值，区分“未记录强度”和“所有强度”。 */

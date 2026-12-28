@@ -189,6 +189,7 @@
   .panel-head h2 { display: flex; align-items: center; gap: 6px }
   .panel-head h2 span { color: var(--muted); font-size: 12px; margin-left: 6px; font-weight: 400 }
   @media (max-height: 700px) {
+    .trend-panel { flex-basis: 184px }
     .trend-panel .panel-head { padding-block: 6px }
     .plot { margin-bottom: 5px }
   }

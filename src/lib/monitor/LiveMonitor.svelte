@@ -76,7 +76,9 @@
     <div class="session-list">
       {#each sessions as row (row.agent + ':' + row.id)}
         <div class="session-entry">
-          <details>
+          <details ontoggle={(event) => {
+            if (event.currentTarget.open) event.currentTarget.scrollIntoView({ block: "nearest" });
+          }}>
             <summary>
               <span class="session-start">
                 <span class="chevron" aria-hidden="true"><Icon name="right" size={14} /></span>
@@ -121,11 +123,16 @@
               <span class="wide">{msg("会话")} <code>{row.id}</code></span>
               <span>{msg("供应商")} {row.provider ? localModelLabel(row.provider) : "—"}</span>
               <span>{row.pid ? msg("日志持有进程 ") + row.pid : msg("未确认关联进程")}</span>
-              <span>{msg("会话活动跨度")} {fmtDuration(row.last_activity - row.first_activity)}</span>
-              <span>{msg("最近首 Token")} {fmtLatency(row.first_token_ms)}</span>
-              <span>{msg("最近请求")} {fmtLatency(row.latency_ms)}</span>
-              <span>{msg("最近整轮")} {fmtLatency(row.turn_ms)}</span>
-              <span class="wide">{msg("今日输入")} {fmtCompact(row.today.input)} {msg("· 输出")} {fmtCompact(row.today.output)} {msg("· 缓存读")} {fmtCompact(row.today.cache_read)} {msg("· 缓存写")} {fmtCompact(row.today.cache_write)}</span>
+              <span>{msg("会话活动跨度")} <b>{fmtDuration(row.last_activity - row.first_activity)}</b></span>
+              <span>{msg("最近首 Token")} <b title={row.first_token_ms == null ? undefined : row.first_token_ms + " ms"}>{fmtLatency(row.first_token_ms)}</b></span>
+              <span>{msg("最近请求")} <b title={row.latency_ms == null ? undefined : row.latency_ms + " ms"}>{fmtLatency(row.latency_ms)}</b></span>
+              <span>{msg("最近整轮")} <b title={row.turn_ms == null ? undefined : row.turn_ms + " ms"}>{fmtLatency(row.turn_ms)}</b></span>
+              <div class="wide session-usage">
+                <span>{msg("今日输入")} <b>{fmtCompact(row.today.input)}</b></span>
+                <span>{msg("输出")} <b>{fmtCompact(row.today.output)}</b></span>
+                <span>{msg("缓存读取")} <b>{fmtCompact(row.today.cache_read)}</b></span>
+                <span>{msg("缓存写入")} <b>{fmtCompact(row.today.cache_write)}</b></span>
+              </div>
             </div>
           </details>
           {#if row.has_requests}

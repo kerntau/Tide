@@ -13,6 +13,7 @@
   import UpdateDialog from "./lib/components/UpdateDialog.svelte";
   import UsageDashboard from "./lib/components/UsageDashboard.svelte";
   import LaunchScreen from "./lib/components/LaunchScreen.svelte";
+  import ToolbarChoice from "./lib/components/ToolbarChoice.svelte";
   import ToggleSwitch from "./lib/components/ToggleSwitch.svelte";
   import MonitorViews from "./lib/monitor/MonitorViews.svelte";
   import Icon from "./lib/monitor/Icon.svelte";
@@ -45,7 +46,6 @@
   let monitor = $state<ReturnType<typeof MonitorViews>>();
   let viewport: HTMLElement;
   let pageMotion: Animation | undefined;
-  let warningPanel = $state<HTMLElement>();
   let navIndex = $derived(pages.findIndex((item) => item.id === page));
   const selectionKey = "desktop-agent-selection";
   let manager: ReturnType<typeof AgentManager>;
@@ -75,8 +75,10 @@
   let currency = $state<Currency>(localStorage.getItem("desktop-currency") === "CNY" ? "CNY" : "USD");
   let ball = $state(false);
   let ballSurface = $state(localStorage.getItem("tide-ball-surface") === "solid" ? "solid" : "glass");
-  const surfaces = $derived([{ id: "glass", label: msg("磨砂玻璃") }, { id: "solid", label: msg("纯色") }]);
-  let surfaceMenu: HTMLDivElement;
+  const surfaces = $derived([
+    { id: "glass", label: msg("磨砂玻璃"), swatch: "glass" },
+    { id: "solid", label: msg("纯色"), swatch: "solid" },
+  ] as const);
   let switching = $state(false);
   let sampling: Promise<void> | undefined;
   let applying = $state(false);
@@ -84,7 +86,11 @@
     sampleError?.(), ballError?.(), themeError?.(), languageError?.(), ...(snapshot?.warnings ?? []),
   ].filter((text): text is string => !!text));
 
-  const languageAction = $derived($locale === "en" ? "切换至简体中文" : "Switch to English");
+  const languages = [
+    { id: "zh-Hans", label: "简体中文" },
+    { id: "en", label: "English" },
+  ] as const;
+  const languageAction = $derived($locale === "en" ? msg("切换到简体中文") : msg("切换到英语"));
 
   function switchLanguage() {
     changeLanguage($locale === "en" ? "zh-Hans" : "en");
@@ -120,10 +126,13 @@
     if (launching && (sampleError || (snapshot && page !== "dashboard"))) launching = false;
   });
 
+  function closeMenu() {
+    document.querySelector<HTMLElement>(".desktop :popover-open")?.hidePopover();
+  }
+
   function navigate(next: Page, drillDown = false) {
     if (next !== "dashboard") visitedMonitor = true;
-    warningPanel?.hidePopover?.();
-    surfaceMenu.hidePopover();
+    closeMenu();
     // 切页只触发一次过渡，保留请求明细的筛选和滚动容器。
     if (page !== next) {
       origin = drillDown && next === "requests" ? pages[navIndex] : undefined;
@@ -227,6 +236,7 @@
     const key = event.key.toLowerCase();
     if (key === "k" || key === "f") {
       event.preventDefault();
+      closeMenu();
       if (key === "k") openCommands();
       else void inspectRequests();
       return;
@@ -246,7 +256,6 @@
   function chooseSurface(id: string) {
     localStorage.setItem("tide-ball-surface", id);
     ballSurface = id;
-    surfaceMenu.hidePopover();
   }
 
   async function toggleBall(enabled: boolean) {
@@ -392,7 +401,7 @@
   <LaunchScreen />
 {/if}
 
-<div class="desktop" inert={launching}>
+<div class="desktop" inert={launching} data-background={background || undefined}>
   <header>
     <div class="rail">
       <div class="brand">
@@ -431,10 +440,7 @@
           <Toggle
             active={$activeProvider}
             options={sourceOptions}
-            desktop
-            vertical
             showSelection={page === "dashboard"}
-            brandTheming={false}
             onChange={chooseSource}
           />
         </div>
@@ -447,7 +453,7 @@
             aria-label={msg("返回{0}", msg(origin.title))} onclick={returnToOrigin}>
             <Icon name="left" size={14} />{msg(origin.title)}
           </button>
-          <span class="slash" aria-hidden="true">/</span>
+          <Icon name="right" size={14} />
         {/if}
         {msg(pages[navIndex].title)}
         {#if page === "dashboard" && $activeProvider !== "all"}
@@ -455,41 +461,31 @@
         {/if}
       </h1>
       {#if page !== "agents"}
-        <button class="manage grouping" class:filtered={splitProviders}
+        <button class="grouping" class:filtered={splitProviders}
           role="switch" aria-checked={splitProviders} aria-label={msg("按供应商区分")} disabled={applying}
           title={splitProviders ? msg("已按供应商区分，点击合并同名模型") : msg("按供应商区分同名模型，不影响费用和用量")}
           onclick={toggleGrouping}>
           <Icon name={splitProviders ? "check" : "models"} size={15} />
-          <span>{splitProviders ? msg("已区分供应商") : msg("区分供应商")}</span>
+          <span>{msg("区分供应商")}</span>
         </button>
       {/if}
-      <div class="currencies" role="group" aria-label={msg("费用币种")} title={msg("参考汇率 1 USD = ") + CNY_RATE + " CNY"}>
+      <div class="tabbar currencies" style:--segments={currencies.length} style:--index={currencies.indexOf(currency)}
+        role="group" aria-label={msg("费用币种")} title={msg("参考汇率 1 USD = ") + CNY_RATE + " CNY"}>
         {#each currencies as unit}
           <button aria-pressed={currency === unit} onclick={() => switchCurrency(unit)}>{unit}</button>
         {/each}
       </div>
-      <button class="language" onclick={switchLanguage} title={languageAction} aria-label={languageAction}
-        lang={$locale === "en" ? "zh-Hans" : "en"}>
-        <Icon name="globe" size={15} />{$locale === "en" ? "中" : "EN"}
-      </button>
-      <button class="theme" onclick={toggleTheme}
-        title={themeLabel} aria-label={themeLabel}>
-        <Icon name={theme === "dark" ? "sun" : "moon"} size={16} />
-      </button>
-      <div class="ball" aria-busy={switching}>
-        <ToggleSwitch checked={ball} label={msg("悬浮球")} onChange={toggleBall} />
-        <button class="surface-picker" popovertarget="surface-menu" title={msg("设置悬浮球外观")} aria-label={msg("悬浮球外观")}>
-          {msg("悬浮球")}<Icon name="down" size={13} />
+      <div class="appearance">
+        <ToolbarChoice id="language-menu" language
+          title={msg("界面语言")} value={$locale} options={languages} onSelect={changeLanguage} />
+        <button class="theme" onclick={toggleTheme} title={themeLabel} aria-label={themeLabel}>
+          <Icon name={theme === "dark" ? "sun" : "moon"} size={17} />
         </button>
       </div>
-      <div bind:this={surfaceMenu} id="surface-menu" popover="auto" role="group" aria-label={msg("悬浮球外观")}>
-        {#each surfaces as option}
-          <button aria-pressed={ballSurface === option.id} onclick={() => chooseSurface(option.id)}>
-            <span class:glass={option.id === "glass"}></span>
-            {option.label}
-            {#if ballSurface === option.id}<Icon name="check" size={15} />{/if}
-          </button>
-        {/each}
+      <div class="ball" aria-busy={switching}>
+        <ToolbarChoice id="surface-menu" label={msg("悬浮球")} title={msg("悬浮球外观")}
+          value={ballSurface} options={surfaces} onSelect={chooseSurface} />
+        <ToggleSwitch checked={ball} disabled={switching} label={msg("悬浮球")} onChange={toggleBall} />
       </div>
     </div>
   </header>
@@ -543,7 +539,7 @@
       <button class="warnings" popovertarget="sample-warnings">
         {msg("{0} 条提示", warnings.length)}<Icon name="down" size={13} />
       </button>
-      <div bind:this={warningPanel} id="sample-warnings" popover="auto">
+      <div id="sample-warnings" popover="auto">
         <div class="warning-title">
           {msg("采样与窗口提示")}
           <button popovertarget="sample-warnings" popovertargetaction="hide" aria-label={msg("关闭提示")}>
@@ -575,8 +571,7 @@
     --gutter: clamp(12px, 1.3vw, 22px);
     --highlight: var(--tide);
     --status-h: 30px;
-    --switch-w: 28px;
-    --switch-h: 17px;
+    --tool-height: 30px;
     display: grid;
     grid-template-columns: clamp(178px, 14vw, 204px) minmax(0, 1fr);
     grid-template-rows: 50px minmax(0, 1fr) var(--status-h);
@@ -587,26 +582,30 @@
   }
   header { display: contents; }
   footer {
+    grid-area: status;
+    min-width: 0;
     padding: 0 var(--gutter);
     background: var(--surface);
     color: var(--t2);
   }
-  .brand, .tools, .currencies, .ball, footer, .sample, .importing, .totals, .warning-title, button {
+  .brand, .tools, .currencies, .appearance, .ball, footer, .sample, .importing, .totals, .warning-title, button {
     display: flex;
     align-items: center;
     white-space: nowrap;
   }
   .brand {
+    padding-inline: 8px 0;
+    min-height: 50px;
     gap: 8px;
     color: var(--t1);
     font: italic 700 20px/1 var(--font-ui);
     letter-spacing: -.8px;
   }
-  .tools .manage {
-    padding: 0 9px;
-    height: 28px;
+  .grouping {
+    padding-inline: 8px;
+    height: var(--tool-height);
     font-weight: 500;
-    font-size: 12px;
+    gap: 6px;
     border: 1px solid transparent;
   }
   .filtered {
@@ -614,7 +613,7 @@
     border-color: color-mix(in srgb, currentColor 25%, transparent);
     background: color-mix(in srgb, currentColor 8%, transparent);
   }
-  .manage:disabled { opacity: .55; cursor: default; }
+  .grouping:disabled { opacity: .55; cursor: default; }
   img { width: 28px; height: 28px; border-radius: 27%; box-shadow: 0 1px 4px #1111; }
   button {
     background: transparent;
@@ -629,59 +628,25 @@
   }
   button:hover { background: var(--surface-hover); color: var(--t1); }
   button:active { background: var(--surface-press); }
-  .tools > button:active, footer button:active { transform: translateY(1px); }
+  .tools button:active, footer button:active { transform: translateY(1px); }
+  .theme { height: var(--tool-height); width: var(--tool-height); }
   .theme :global(svg) { transition: transform var(--t-normal) var(--ease-out); }
   .theme:hover :global(svg) { transform: rotate(-14deg); }
-  .currencies {
-    position: relative;
-    padding: 2px;
-    background: var(--surface-2);
-    border-radius: 7px;
-    border: 1px solid var(--border-subtle);
-  }
-  .currencies::before {
-    content: "";
-    position: absolute;
-    inset: 2px auto 2px 2px;
-    width: 36px;
-    background: var(--surface);
-    border-radius: 5px;
-    box-shadow: 0 1px 3px #03172c20;
-    transition: transform var(--t-normal) var(--ease-out);
-  }
-  .currencies:has(button:last-child[aria-pressed="true"])::before { transform: translateX(100%); }
-  .currencies button { position: relative; width: 36px; height: 22px; font-size: 11px; font-weight: 600; border-radius: 5px; }
+  .currencies { height: var(--tool-height); }
+  .currencies button { position: relative; width: 40px; height: 100%; font-size: 11.5px; font-weight: 600; border-radius: var(--tabbar-thumb-radius); }
   .currencies button[aria-pressed="true"] { color: var(--tide); background: transparent; }
-  .language { height: 28px; min-width: 45px; padding: 0 5px; gap: 4px; font-weight: 550; font-size: 11px; }
-  .language:hover { color: var(--tide); }
-  .theme { width: 28px; height: 28px; }
-  .ball { gap: 7px; border-left: 1px solid var(--border); padding-left: 12px; }
-  .surface-picker { order: -1; gap: 3px; padding: 5px 4px; }
-  .surface-picker :global(svg) { color: var(--t3); transition: transform var(--t-normal) var(--ease-out); }
-  .tools:has(#surface-menu:popover-open) .surface-picker :global(svg) { transform: rotate(180deg); }
-  #surface-menu {
-    position: fixed;
-    inset: 46px var(--gutter) auto auto;
-    margin: 0;
-    padding: 4px;
-    background: var(--surface);
-    color: var(--t2);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    box-shadow: 0 5px 20px #0e213c20;
-    font: 400 12px/1.4 var(--font-ui);
-    transform-origin: top right;
+  .appearance, .ball { gap: 3px; }
+  .appearance::before, .ball::before {
+    content: "";
+    width: 1px;
+    height: 18px;
+    margin-inline: 4px 7px;
+    background: var(--border);
   }
-  #surface-menu:popover-open, #sample-warnings:popover-open { animation: appear var(--t-fast) var(--ease-out); }
-  @keyframes appear { from { opacity: .5; transform: translateY(-3px); } }
-  #surface-menu button { width: 142px; height: 32px; padding: 0 8px; gap: 9px; justify-content: flex-start; }
-  #surface-menu button[aria-pressed="true"] { color: var(--tide); font-weight: 550; }
-  #surface-menu span { width: 16px; height: 16px; border-radius: 50%; background: var(--surface-2); border: 1px solid var(--border); }
-  #surface-menu .glass { background: linear-gradient(135deg, #fff 10%, #bad4fc 60%, #8fafe3); }
-  #surface-menu :global(svg) { margin-left: auto; }
   .ball[aria-busy="true"] { opacity: .65; pointer-events: none; }
 
   main {
+    grid-area: content;
     min-width: 0;
     overflow: auto;
     padding: clamp(9px, 1.2vh, 14px) var(--gutter);
@@ -695,7 +660,7 @@
   .loading button { border: 1px solid var(--border); padding: 7px 14px; }
 
   footer { gap: 6px; font-size: 11.5px; border-top: 1px solid var(--border); }
-  footer button { height: 23px; padding: 0 8px; border-radius: 5px; }
+  footer button { height: 24px; padding: 0 8px; border-radius: 5px; }
   footer button :global(svg) { color: var(--t3); }
   footer button:hover :global(svg), .rate :global(svg) { color: var(--highlight); }
   .update { gap: 5px; }
@@ -732,11 +697,9 @@
   .warning-title { justify-content: space-between; padding: 10px 12px 10px 16px; font-weight: 600; color: var(--t1); }
   ul { max-height: 42vh; overflow: auto; list-style: none; }
   li { padding: 10px 16px; user-select: text; border-top: 1px solid var(--border); }
-  main { grid-area: content; }
-  footer { grid-area: status; }
   .tools {
     grid-area: toolbar;
-    font-size: 12px;
+    font-size: 12.5px;
     gap: 8px;
     min-width: 0;
     color: var(--t2);
@@ -756,7 +719,7 @@
     font-weight: 620;
   }
   h1 span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; color: var(--t2); }
-  h1 :global(svg), h1 .slash { color: var(--t3); }
+  h1 :global(svg) { color: var(--t3); flex: none; }
   .return-link {
     display: inline-flex;
     align-items: center;
@@ -779,7 +742,6 @@
     min-width: 0;
     border-right: 1px solid var(--border);
   }
-  .brand { padding-inline: 8px 0; min-height: 50px; }
   .command-trigger {
     justify-content: flex-start;
     margin: 4px 0 5px;
@@ -801,7 +763,7 @@
     background: var(--tide-well);
   }
   .command-trigger:hover { color: var(--t1); border-color: color-mix(in srgb, var(--t2) 32%, transparent); }
-  .configure { width: 23px; height: 23px; flex: none; border-radius: 5px; }
+  .configure { width: 26px; height: 26px; flex: none; border-radius: 5px; }
   .configure:not(.filtered) { color: var(--t2); }
   .configure:hover { color: var(--tide); background: var(--tide-soft); }
   nav {
@@ -867,8 +829,8 @@
     nav button { padding-inline: 8px; gap: 8px; }
   }
   @media (max-width: 1100px) {
-    .tools { gap: 6px; }
-    .ball { gap: 6px; padding-left: 8px; }
+    .tools { gap: 5px; }
+    .appearance::before, .ball::before { margin-inline: 2px 4px; }
     footer { gap: 3px; }
     footer button { padding: 0 5px; }
     .sample::after { margin-left: 2px; }
@@ -876,8 +838,8 @@
     footer:has(.importing, .warnings) .rate { display: none; }
   }
   @media (max-width: 980px) {
-    .tools .manage { width: 28px; padding: 0; }
-    .manage span, .rate, footer:has(.warnings, .importing) time { display: none; }
+    .grouping { width: var(--tool-height); padding: 0; }
+    .grouping span, .rate, footer:has(.warnings, .importing) time { display: none; }
     footer:has(.importing) .update span { display: none; }
     .totals { gap: 0; margin-right: -5px; }
     .importing { margin: 0; }

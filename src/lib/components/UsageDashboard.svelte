@@ -4,15 +4,18 @@
   import { invoke } from "@tauri-apps/api/core";
   import { onDestroy, untrack } from "svelte";
   import { tr } from "../i18n/index.js";
-  import { fmtCompact, fmtInt, fmtPercent } from "../monitor/types";
+  import { agentName, fmtCompact, fmtInt, fmtPercent } from "../monitor/types";
   import type { Snapshot, Currency, RequestWindow } from "../monitor/types";
   import type { UsagePayload, UsagePeriod } from "../types/index.js";
   import { formatPeriodLabel } from "../utils/format.js";
-  import { usageGroups, variantScope, type UsageVariant, type UsageGroup } from "./breakdownMetric.js";
+  import { recentUsageDays, usageGroups, variantScope, type UsageVariant, type UsageGroup } from "./breakdownMetric.js";
   import Breakdown from "./Breakdown.svelte";
   import Chart from "./Chart.svelte";
   import { chartRequestWindow } from "./chartBuckets.js";
   import DateNav from "./DateNav.svelte";
+  import Icon from "../monitor/Icon.svelte";
+  import Mark from "../monitor/Mark.svelte";
+  import { intlLocale } from "../i18n/language.js";
   import MetricsRow from "./MetricsRow.svelte";
   import TimeTabs from "./TimeTabs.svelte";
 
@@ -30,7 +33,6 @@
     if (custom && snapshot.agents.length === 1) $activeProvider = snapshot.agents[0].id;
   });
 
-  let brand = $derived($activeProvider.startsWith("claude-") ? "claude" : $activeProvider);
   let error = $state("");
   let rangeKey = $derived([$activeProvider, $activePeriod, $activeOffset].join(":"));
   let includeProjects = $derived($chartSegmentMode === "project");
@@ -49,10 +51,18 @@
   let loading = $state(false);
   let highlightedKey = $state("");
   let reportHeight = $state(0);
+  let reportWidth = $state(0);
+  const today = $derived(new Date(snapshot.now * 1000).toLocaleDateString("sv-SE"));
+  const recent = $derived(recentUsageDays(snapshot.daily, $activeProvider, today));
+  const dayLabel = $derived(new Intl.DateTimeFormat(intlLocale(), { dateStyle: "medium", timeZone: "UTC" }));
   // 仅在表格和四行构成都能完整显示时并排布局，展开项目会话不改变图表位置。
   let byProject = $derived(includeProjects && !!data?.project_chart_buckets);
   let byAgent = $derived($chartSegmentMode === "agent" && !!data?.agent_chart_buckets?.length);
   let summaries = $derived(!data || byProject ? [] : usageGroups(data.model_breakdown, byAgent, $chartMetric));
+  const windowFormat = $derived(new Intl.DateTimeFormat(intlLocale(), {
+    month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }));
+
   let rowCount = $derived(byProject ? data?.project_stats?.length ?? 0 : summaries.length);
 
   function openGroup(row: UsageGroup, variant?: UsageVariant) {
@@ -73,10 +83,10 @@
     openWindow({ since, until, agent: $activeProvider === "all" ? "" : $activeProvider, bucket: key });
   }
 
-  let expandFirst = $derived(!byProject && rowCount <= 3 && reportHeight >= 390);
+  let expandFirst = $derived(!byProject && rowCount <= 3 && reportWidth > 760 && reportHeight >= 390);
   // 自动展开后给档位明细预留高度，空间不足就把 Token 构成固定在整张图的下方。
   let detailHeight = $derived(expandFirst ? 91 + (summaries[0]?.variants.length ?? 0) * 59 : 0);
-  let docked = $derived(rowCount > 0 && reportHeight >= 345 + 53 * rowCount + detailHeight);
+  let docked = $derived(reportWidth > 760 && rowCount > 0 && reportHeight >= 345 + 53 * rowCount + detailHeight);
   let queued = false;
   let stopped = false;
 
@@ -123,9 +133,9 @@
     loading = false;
   }
 
-  function changePeriod(period: UsagePeriod) {
+  function changePeriod(period: UsagePeriod, offset = 0) {
     $activePeriod = period;
-    $activeOffset = 0;
+    $activeOffset = offset;
   }
 </script>
 
@@ -151,12 +161,13 @@
   {/if}
 {/snippet}
 
-<section class="usage-dashboard" data-provider={brand} aria-label={msg("用量看板")}>
+<section class="usage-dashboard" data-agent={$activeProvider} aria-label={msg("用量看板")}>
   <div class="period" aria-busy={loading}>
     <TimeTabs active={$activePeriod} onChange={changePeriod} />
-    {#if $activePeriod !== "5h" && data}
+    {#if data}
+      {@const range = $activePeriod === "5h" ? data.request_window : null}
       <DateNav
-        periodLabel={formatPeriodLabel(data, $tr)}
+        periodLabel={range ? windowFormat.formatRange(range[0] * 1000, range[1] * 1000) : formatPeriodLabel(data, $tr)}
         hasEarlierData={data.has_earlier_data}
         isAtPresent={$activeOffset === 0}
         onBack={() => $activeOffset--}
@@ -174,12 +185,11 @@
   {/if}
   {#if data}
     {#key currency}
-      <MetricsRow {data} />
       {#if data.total_tokens || data.total_cost}
-        <section class="reports" bind:clientHeight={reportHeight} aria-label={msg("用量分析")} aria-busy={loading}>
+        <MetricsRow {data} />
+        <section class="reports" bind:clientHeight={reportHeight} bind:clientWidth={reportWidth} aria-label={msg("用量分析")} aria-busy={loading}>
           <div class="plot">
             <Chart
-              desktop
               bind:highlightedKey
               {inspectBucket}
               buckets={data.chart_buckets}
@@ -210,9 +220,30 @@
           {#if !docked}{@render composition()}{/if}
         </section>
       {:else}
-        <div class="empty" role="status">
-          {snapshot.backfill.done ? msg("该时段暂无用量记录") : msg("正在读取本地会话…")}
-        </div>
+        <section class="empty">
+          <div class="no-usage">
+            {#if $activeProvider !== "all"}
+              <Mark id={$activeProvider} size={28} />
+              <h2>{agentName($activeProvider)}</h2>
+            {:else}
+              <Icon name="activity" size={26} />
+            {/if}
+            <p role="status">{snapshot.backfill.done ? msg("该时段暂无用量记录") : msg("正在读取本地会话…")}</p>
+            {#if recent.length}
+              <h3>{msg("最近有用量的日期")}</h3>
+              {#each recent as record (record.day)}
+                <button onclick={() => changePeriod("day", record.offset)}
+                  title={msg("查看当天用量")}>
+                  <time datetime={record.day}>{dayLabel.format(Date.parse(record.day))}</time>
+                  <span>{fmtCompact(record.tokens)}{msg(" Token")}</span>
+                  <Icon name="right" size={14} />
+                </button>
+              {/each}
+            {:else if snapshot.backfill.done}
+              <small>{msg("等待本地会话写入用量记录")}</small>
+            {/if}
+          </div>
+        </section>
       {/if}
     {/key}
   {:else if !error}
@@ -222,11 +253,7 @@
 
 <style>
   .usage-dashboard {
-    --tabbar-thumb: var(--accent-soft);
-    --fs-fine: calc(10px * var(--text-scale));
-    --fs-small: calc(10.5px * var(--text-scale));
-    --fs-label: calc(11.5px * var(--text-scale));
-    --fs-body: calc(11.5px * var(--text-scale));
+    --accent: var(--agent-color, var(--tide));
     --dashboard-gap: clamp(8px, 1.25vh, 14px);
     container-type: inline-size;
     display: flex;
@@ -237,23 +264,11 @@
     color: var(--t1);
     font: 400 var(--fs-body)/1.5 var(--font-ui);
   }
-  .usage-dashboard[data-provider="all"] { --accent: var(--tide); }
   .usage-dashboard :global(button:focus-visible) {
     outline: var(--focus-ring);
     outline-offset: -2px;
   }
   .period { min-height: 32px; }
-  .period :global(.tabs) {
-    --tabbar-track: color-mix(in srgb, var(--tide-muted) 11%, transparent);
-    --tabbar-thumb: var(--surface);
-    --tabbar-radius: 7px;
-    --tabbar-inset: 2px;
-    border-color: transparent;
-  }
-  .period :global(.tabs .tabbar-thumb) { box-shadow: 0 1px 4px #051b3920; }
-  .period :global(.tabs > button) { padding-block: 7px; }
-  .period :global(.tabs > button.on) { color: var(--tide); }
-  .plot :global(.desktop .ch-t) { font-size: 13px; font-weight: 600; }
   .period, .error {
     display: flex;
     align-items: center;
@@ -314,8 +329,7 @@
     dl div { display: grid; grid-template-columns: 1fr auto; row-gap: 2px; }
     dt { grid-column: 1 / -1; }
   }
-  .legend.docked { display: flex; flex-direction: column; min-height: 100%; }
-  .legend.docked { --row-size: 52px; }
+  .legend.docked { display: flex; flex-direction: column; min-height: 100%; --row-size: 52px; }
   .legend.docked :global(.bd) { flex: 1 0 auto; }
   .composition.docked {
     grid-template-columns: minmax(0, 1fr);
@@ -368,6 +382,40 @@
     flex: 1;
     min-height: 180px;
   }
+  .no-usage {
+    width: min(320px, 82vw);
+    padding-block: 22px;
+    text-align: center;
+  }
+  .no-usage h2 { font-size: 16px; margin-top: 6px; color: var(--t1); }
+  .no-usage p { margin-block: 4px; }
+  .no-usage small { color: var(--t3); font-size: 12px; }
+  .no-usage h3 {
+    margin-top: 20px;
+    padding: 14px 10px 5px;
+    border-top: 1px solid var(--border);
+    text-align: left;
+    color: var(--t3);
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .no-usage button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    width: 100%;
+    color: var(--t2);
+    background: none;
+    border: none;
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+    border-radius: var(--tide-control);
+    cursor: var(--cursor-action);
+    transition: background-color var(--t-fast);
+  }
+  .no-usage button:hover { background: var(--surface-hover); color: var(--tide); }
+  .no-usage time { color: var(--t1); font-weight: 500; margin-right: auto; }
   .pending span { animation: fadeIn var(--t-normal) var(--ease-out) 120ms backwards; }
   @keyframes fadeIn { from { opacity: 0; } }
   .error { color: var(--ch-minus); }

@@ -16,7 +16,6 @@
 <div class="date-nav">
   <button
     class="arrow"
-    class:disabled={!hasEarlierData}
     disabled={!hasEarlierData}
     onclick={onBack}
     aria-label={$tr.popover.previousPeriodAria}
@@ -27,16 +26,14 @@
 
   <button
     class="label"
-    class:clickable={!isAtPresent}
     onclick={onReset}
     disabled={isAtPresent}
-    aria-label={$tr.popover.currentPeriodAria}
+    aria-label={isAtPresent ? periodLabel : periodLabel + " · " + $tr.popover.currentPeriodAria}
     title={isAtPresent ? periodLabel : msg("回到当前时段")}
   >{periodLabel}</button>
 
   <button
     class="arrow"
-    class:disabled={isAtPresent}
     disabled={isAtPresent}
     onclick={onForward}
     aria-label={$tr.popover.nextPeriodAria}
@@ -84,7 +81,7 @@
     color: var(--t1);
     background: var(--surface-hover);
   }
-  .arrow.disabled {
+  .arrow:disabled {
     color: var(--t4, var(--t3));
     cursor: default;
     opacity: 0.4;
@@ -101,10 +98,10 @@
     border-radius: 4px;
     transition: color var(--t-fast) ease;
   }
-  .label.clickable {
+  .label:enabled {
     cursor: var(--cursor-action);
   }
-  .label.clickable:hover {
+  .label:enabled:hover {
     background: var(--surface-press);
     color: var(--accent);
   }
