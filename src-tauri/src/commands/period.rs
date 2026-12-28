@@ -1,5 +1,5 @@
 use crate::models::{PeriodRange, PeriodRangeKind};
-use chrono::{DateTime, Datelike, Duration, Local, Months, NaiveDate, TimeZone, Weekday};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, TimeZone};
 
 /// Normalize a (base_year, base_month) pair shifted by `offset` months into a valid (year, month).
 pub(crate) fn resolve_month_offset(base_year: i32, base_month: u32, offset: i32) -> (i32, u32) {
@@ -105,127 +105,44 @@ impl PeriodBounds {
     }
 }
 
-/// Claude/Codex official 5h window end (`resets_at`). Cursor has no 5h meter
-/// (billing cycle), so All/Cursor reuse Claude's window. Missing → `None`
-/// and callers fall back to rolling `now-5h..now`.
-#[cfg(test)]
-pub(crate) fn official_five_hour_reset(
-    provider: &str,
-    payload: Option<&crate::models::RateLimitsPayload>,
-) -> Option<DateTime<Local>> {
-    let payload = payload?;
-    let window = match provider {
-        // Codex's primary limit can be weekly. Only a five-hour meter
-        // anchors this view; without one it must keep tracking rolling spend.
-        "codex" => payload
-            .codex
-            .as_ref()?
-            .windows
-            .iter()
-            .find(|w| w.window_minutes == Some(300)),
-        _ => payload
-            .claude
-            .as_ref()?
-            .windows
-            .iter()
-            .find(|w| w.window_id == "five_hour"),
-    }?;
-    let resets = window.resets_at.as_deref()?;
-    DateTime::parse_from_rfc3339(resets)
-        .ok()
-        .map(|dt| dt.with_timezone(&Local))
-}
-
-pub(crate) fn resolve_period_bounds(period: &str, offset: i32) -> Result<PeriodBounds, String> {
-    resolve_period_bounds_configured(period, offset, Local::now(), None, Weekday::Mon, false)
-}
-
-fn five_hour_range(
-    offset: i32,
+/// 自选时段与请求明细共用左闭右开的秒级边界。图表粒度只影响展示，不改变筛选范围。
+pub(crate) fn custom_bounds(
+    (since, until): (i64, i64),
     now: DateTime<Local>,
-    reset: Option<DateTime<Local>>,
-) -> (DateTime<Local>, DateTime<Local>) {
-    let window = Duration::hours(5);
-    // Official window is [resets_at - 5h, resets_at). Offset shifts by whole
-    // windows. Expired/missing resets_at: rolling now-5h..now — not calendar
-    // days, not JSONL session gaps.
-    let end = match reset.filter(|r| *r > now) {
-        Some(r) => r + window * offset,
-        None => now + window * offset,
+) -> Result<(&'static str, PeriodBounds), String> {
+    let invalid = "无效的统计时段";
+    if since < 0 || since >= until || since > now.timestamp() {
+        return Err(invalid.into());
+    }
+    let instant = |ts| Local.timestamp_opt(ts, 0).single().ok_or(invalid);
+    let start = instant(since)?;
+    let end = instant(until)?.min(now);
+    let period = match until - since {
+        0..=5400 => "minute",
+        5401..=28800 => "quarter",
+        28801..=172800 => "day",
+        172801..=8035200 => "month",
+        _ => "year",
     };
-    (end - window, end)
+    Ok((period, PeriodBounds::from_range(start, end, String::new())))
 }
 
-/// Test-only: calendar-aligned, Monday-start bounds at a fixed `now`.
-#[cfg(test)]
+/// 根据本机时间确定用量看板的统计区间。
+pub(crate) fn resolve_period_bounds(period: &str, offset: i32) -> Result<PeriodBounds, String> {
+    resolve_period_bounds_at(period, offset, Local::now())
+}
+
 pub(crate) fn resolve_period_bounds_at(
     period: &str,
     offset: i32,
     now: DateTime<Local>,
-    five_hour_reset: Option<DateTime<Local>>,
-) -> Result<PeriodBounds, String> {
-    resolve_period_bounds_configured(period, offset, now, five_hour_reset, Weekday::Mon, false)
-}
-
-/// Both boundaries are shifted from the same anchor, so month-end clamping
-/// never creates gaps or overlaps when navigating history.
-fn rolling_bounds(period: &str, offset: i32, now: DateTime<Local>) -> Option<PeriodBounds> {
-    let shift = |units: i32| -> Option<DateTime<Local>> {
-        if units == 0 {
-            return Some(now);
-        }
-        match period {
-            "day" => now.checked_add_signed(Duration::hours(24 * i64::from(units))),
-            "week" => now.checked_add_signed(Duration::hours(168 * i64::from(units))),
-            "month" | "year" => {
-                let months = units.checked_mul(if period == "year" { 12 } else { 1 })?;
-                let date = shift_months(now.date_naive(), months)?;
-                let naive = date.and_time(now.time());
-                // Choose the first occurrence at fall-back and move through a
-                // skipped spring-forward hour, preserving a usable boundary.
-                Local.from_local_datetime(&naive).earliest().or_else(|| {
-                    Local
-                        .from_local_datetime(&(naive + Duration::hours(1)))
-                        .earliest()
-                })
-            }
-            _ => None,
-        }
-    };
-    let end = shift(offset)?;
-    let start = shift(offset.checked_sub(1)?)?;
-    let range = PeriodRange {
-        kind: PeriodRangeKind::Range,
-        start: start.date_naive(),
-        end: end.date_naive(),
-    };
-    Some(PeriodBounds::from_range_dated(start, end, range))
-}
-
-fn shift_months(d: NaiveDate, months: i32) -> Option<NaiveDate> {
-    if months >= 0 {
-        d.checked_add_months(Months::new(months as u32))
-    } else {
-        d.checked_sub_months(Months::new(months.unsigned_abs()))
-    }
-}
-
-fn resolve_period_bounds_configured(
-    period: &str,
-    offset: i32,
-    now: DateTime<Local>,
-    five_hour_reset: Option<DateTime<Local>>,
-    _week_start: Weekday,
-    rolling: bool,
 ) -> Result<PeriodBounds, String> {
     let today = now.date_naive();
-    if rolling && matches!(period, "day" | "week" | "month" | "year") {
-        return rolling_bounds(period, offset, now)
-            .ok_or_else(|| format!("Rolling {period} offset out of range: {offset}"));
-    }
     let mut bounds = match period {
         "5h" => {
-            let (range_start, range_end) = five_hour_range(offset, now, five_hour_reset);
+            let window = Duration::hours(5);
+            let range_end = now + window * offset;
+            let range_start = range_end - window;
             Ok(PeriodBounds::from_range(
                 range_start,
                 range_end,
@@ -375,7 +292,6 @@ pub(crate) fn format_year_label(year: i32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{ProviderRateLimits, RateLimitWindow, RateLimitsPayload};
 
     fn local(year: i32, month: u32, day: u32, hour: u32, min: u32) -> DateTime<Local> {
         Local
@@ -384,29 +300,30 @@ mod tests {
             .unwrap()
     }
 
-    fn claude_payload(resets_at: &str) -> RateLimitsPayload {
-        RateLimitsPayload {
-            claude: Some(ProviderRateLimits {
-                provider: "claude".into(),
-                plan_tier: None,
-                windows: vec![RateLimitWindow::new(
-                    "five_hour".into(),
-                    "Session (5hr)".into(),
-                    10.0,
-                    Some(resets_at.to_string()),
-                )],
-                extra_usage: None,
-                credits: None,
-                stale: false,
-                error: None,
-                retry_after_seconds: None,
-                cooldown_until: None,
-                fetched_at: resets_at.to_string(),
-            }),
-            codex: None,
-            cursor: None,
-            kimi: None,
-            gemini: None,
+    #[test]
+    fn custom_ranges_clip_to_now_and_keep_exclusive_end() {
+        let now = local(2026, 12, 2, 12, 0);
+        let t = now.timestamp();
+        for (span, scale) in [
+            (60, "minute"),
+            (5401, "quarter"),
+            (36000, "day"),
+            (259200, "month"),
+            (8640000, "year"),
+        ] {
+            let (period, range) = custom_bounds((t - span - 1, t - 1), now).unwrap();
+            assert_eq!(period, scale);
+            assert_eq!(range.request_window(), (t - span - 1, t - 1));
+        }
+        assert_eq!(
+            custom_bounds((t - 30, t + 60), now)
+                .unwrap()
+                .1
+                .request_window(),
+            (t - 30, t)
+        );
+        for pair in [(t, t), (t, t - 1), (t + 1, t + 60), (-1, t), (0, i64::MAX)] {
+            assert!(custom_bounds(pair, now).is_err());
         }
     }
 
@@ -419,58 +336,15 @@ mod tests {
             ("month", local(2026, 9, 1, 0, 0)),
             ("year", local(2026, 1, 1, 0, 0)),
         ] {
-            let b = resolve_period_bounds_configured(period, 0, now, None, Weekday::Sun, false)
-                .unwrap();
+            let b = resolve_period_bounds_at(period, 0, now).unwrap();
             assert_eq!(b.range_start, start, "{period}");
             assert_eq!(b.range_end, now, "{period}");
             assert!(!b.contains_timestamp(now));
         }
-        let prev = resolve_period_bounds_at("week", -1, now, None).unwrap();
+        let prev = resolve_period_bounds_at("week", -1, now).unwrap();
         assert_eq!(prev.range_start, local(2026, 9, 7, 0, 0));
         assert_eq!(prev.range_end, local(2026, 9, 14, 0, 0));
     }
-
-    #[test]
-    fn rolling_windows_end_now_and_history_is_adjacent() {
-        let now = local(2026, 3, 31, 12, 30);
-        for (period, start) in [
-            ("day", now - Duration::hours(24)),
-            ("week", now - Duration::hours(168)),
-            ("month", local(2026, 2, 28, 12, 30)),
-            ("year", local(2025, 3, 31, 12, 30)),
-        ] {
-            let current =
-                resolve_period_bounds_configured(period, 0, now, None, Weekday::Mon, true).unwrap();
-            assert_eq!(current.range_start, start, "{period}");
-            assert_eq!(current.range_end, now, "{period}");
-            let prev = resolve_period_bounds_configured(period, -1, now, None, Weekday::Mon, true)
-                .unwrap();
-            assert_eq!(prev.range_end, start, "{period}");
-            let older = resolve_period_bounds_configured(period, -2, now, None, Weekday::Mon, true)
-                .unwrap();
-            assert_eq!(older.range_end, prev.range_start, "{period}");
-        }
-        let leap = local(2024, 2, 29, 12, 30);
-        let year =
-            resolve_period_bounds_configured("year", 0, leap, None, Weekday::Mon, true).unwrap();
-        assert_eq!(year.range_start, local(2023, 2, 28, 12, 30));
-        let reset = now + Duration::hours(2);
-        let usage = resolve_period_bounds_configured("5h", 0, now, Some(reset), Weekday::Mon, true)
-            .unwrap();
-        assert_eq!(usage.range_end, reset);
-    }
-
-    #[test]
-    fn rolling_label_stops_on_the_date() {
-        let now = local(2025, 5, 25, 15, 42);
-        let bounds =
-            resolve_period_bounds_configured("year", 0, now, None, Weekday::Mon, true).unwrap();
-        assert_eq!(bounds.period_label, "May 25, 2024 \u{2013} May 25, 2025");
-        assert!(!bounds.period_label.contains(':'));
-        assert_eq!(bounds.range_end, now);
-        assert!(!bounds.contains_timestamp(local(2025, 5, 26, 0, 0)));
-    }
-
     fn date(year: i32, month: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(year, month, day).unwrap()
     }
@@ -483,9 +357,7 @@ mod tests {
     fn period_range_carries_the_dates_behind_each_label() {
         // Tuesday, Dec 2 2026.
         let now = local(2026, 12, 2, 15, 0);
-        let at = |period: &str, offset: i32| {
-            resolve_period_bounds_at(period, offset, now, None).unwrap()
-        };
+        let at = |period: &str, offset: i32| resolve_period_bounds_at(period, offset, now).unwrap();
 
         let today = at("day", 0);
         assert_eq!(
@@ -554,7 +426,7 @@ mod tests {
     fn period_range_spans_a_new_year_and_a_monday_start() {
         // Week of Dec 29 2025 – Jan 4 2026.
         let now = local(2026, 1, 7, 9, 0);
-        let week = resolve_period_bounds_at("week", -1, now, None).unwrap();
+        let week = resolve_period_bounds_at("week", -1, now).unwrap();
         assert_eq!(
             week.period_range,
             range(PeriodRangeKind::Span, date(2025, 12, 29), date(2026, 1, 4))
@@ -563,7 +435,7 @@ mod tests {
 
         // On a Monday the current week is just today, written as one day.
         let monday = local(2026, 11, 30, 9, 0);
-        let wtd = resolve_period_bounds_at("week", 0, monday, None).unwrap();
+        let wtd = resolve_period_bounds_at("week", 0, monday).unwrap();
         assert_eq!(
             wtd.period_range,
             range(PeriodRangeKind::Day, date(2026, 11, 30), date(2026, 11, 30))
@@ -572,31 +444,16 @@ mod tests {
 
         // Likewise the month on the 1st and the year on Jan 1.
         let first = local(2026, 12, 1, 9, 0);
-        let mtd = resolve_period_bounds_at("month", 0, first, None).unwrap();
+        let mtd = resolve_period_bounds_at("month", 0, first).unwrap();
         assert_eq!(mtd.period_label, "December 1, 2026");
         let new_year = local(2026, 1, 1, 9, 0);
-        let ytd = resolve_period_bounds_at("year", 0, new_year, None).unwrap();
+        let ytd = resolve_period_bounds_at("year", 0, new_year).unwrap();
         assert_eq!(
             ytd.period_range,
             range(PeriodRangeKind::Day, date(2026, 1, 1), date(2026, 1, 1))
         );
         // The bounds still cover the whole day so far.
         assert_eq!(ytd.range_start, local(2026, 1, 1, 0, 0));
-    }
-
-    #[test]
-    fn rolling_period_range_writes_both_ends() {
-        let now = local(2025, 5, 25, 15, 42);
-        let bounds =
-            resolve_period_bounds_configured("year", 0, now, None, Weekday::Mon, true).unwrap();
-        assert_eq!(
-            bounds.period_range,
-            range(PeriodRangeKind::Range, date(2024, 5, 25), date(2025, 5, 25))
-        );
-        assert_eq!(
-            bounds.period_label,
-            format_period_range(bounds.period_range.unwrap())
-        );
     }
 
     #[test]
@@ -620,98 +477,17 @@ mod tests {
     }
 
     #[test]
-    fn five_h_uses_official_reset_window() {
-        let now = local(2026, 8, 14, 16, 0);
-        let reset = local(2026, 8, 14, 18, 0);
-        let bounds = resolve_period_bounds_at("5h", 0, now, Some(reset)).unwrap();
-        assert_eq!(bounds.range_start, reset - Duration::hours(5));
-        assert_eq!(bounds.range_end, reset);
-        assert!(bounds.contains_timestamp(local(2026, 8, 14, 13, 30)));
-        assert!(!bounds.contains_timestamp(local(2026, 8, 14, 12, 59)));
-    }
-
-    #[test]
-    fn five_h_cross_midnight_keeps_previous_evening() {
+    fn five_h_windows_are_adjacent_across_midnight() {
         let now = local(2026, 8, 15, 1, 0);
-        let reset = local(2026, 8, 15, 3, 0);
-        let bounds = resolve_period_bounds_at("5h", 0, now, Some(reset)).unwrap();
-        assert_eq!(bounds.start, NaiveDate::from_ymd_opt(2026, 8, 14).unwrap());
-        assert!(bounds.contains_timestamp(local(2026, 8, 14, 23, 0)));
-        assert!(!bounds.contains_timestamp(local(2026, 8, 14, 21, 59)));
-    }
-
-    #[test]
-    fn five_h_without_reset_is_rolling_now_minus_five_hours() {
-        let now = local(2026, 8, 14, 16, 0);
-        let bounds = resolve_period_bounds_at("5h", 0, now, None).unwrap();
-        assert_eq!(bounds.range_end, now);
-        assert_eq!(bounds.range_start, now - Duration::hours(5));
-    }
-
-    #[test]
-    fn five_h_expired_reset_falls_back_to_rolling() {
-        let now = local(2026, 8, 14, 16, 0);
-        let reset = local(2026, 8, 14, 15, 0);
-        let bounds = resolve_period_bounds_at("5h", 0, now, Some(reset)).unwrap();
-        assert_eq!(bounds.range_end, now);
-        assert_eq!(bounds.range_start, now - Duration::hours(5));
-    }
-
-    #[test]
-    fn five_h_offset_is_previous_window() {
-        let now = local(2026, 8, 14, 16, 0);
-        let reset = local(2026, 8, 14, 18, 0);
-        let bounds = resolve_period_bounds_at("5h", -1, now, Some(reset)).unwrap();
-        assert_eq!(bounds.range_end, reset - Duration::hours(5));
-        assert_eq!(bounds.range_start, reset - Duration::hours(10));
-    }
-
-    #[test]
-    fn official_reset_reads_claude_five_hour() {
-        let reset = local(2026, 8, 14, 18, 0);
-        let payload = claude_payload(&reset.to_rfc3339());
-        assert_eq!(
-            official_five_hour_reset("claude", Some(&payload)),
-            Some(reset)
-        );
-        assert_eq!(official_five_hour_reset("all", Some(&payload)), Some(reset));
-        assert_eq!(
-            official_five_hour_reset("cursor", Some(&payload)),
-            Some(reset)
-        );
-        assert!(official_five_hour_reset("codex", Some(&payload)).is_none());
-    }
-
-    #[test]
-    fn codex_five_hour_view_uses_duration_not_primary_id() {
-        let now = local(2026, 12, 3, 17, 0);
-        let weekly_reset = now + Duration::days(6);
-        let session_reset = now + Duration::hours(2);
-        let mut payload = claude_payload(&session_reset.to_rfc3339());
-        let mut codex = payload.claude.take().unwrap();
-        codex.provider = "codex".into();
-        let window = |id: &str, minutes, reset: DateTime<Local>| {
-            RateLimitWindow::new(id.into(), String::new(), 25.0, Some(reset.to_rfc3339()))
-                .with_minutes(Some(minutes))
-        };
-        codex.windows = vec![window("primary", 10_080, weekly_reset)];
-        payload.codex = Some(codex);
-
-        let reset = official_five_hour_reset("codex", Some(&payload));
-        assert_eq!(
-            five_hour_range(0, now, reset),
-            (now - Duration::hours(5), now)
-        );
-
-        for (five_hour_id, weekly_id) in [("primary", "secondary"), ("secondary", "primary")] {
-            payload.codex.as_mut().unwrap().windows = vec![
-                window(weekly_id, 10_080, weekly_reset),
-                window(five_hour_id, 300, session_reset),
-            ];
-            assert_eq!(
-                official_five_hour_reset("codex", Some(&payload)),
-                Some(session_reset)
-            );
-        }
+        let current = resolve_period_bounds_at("5h", 0, now).unwrap();
+        let previous = resolve_period_bounds_at("5h", -1, now).unwrap();
+        let boundary = local(2026, 8, 14, 20, 0);
+        assert_eq!(current.range_end, now);
+        assert_eq!(current.range_start, boundary);
+        assert_eq!(previous.range_end, boundary);
+        assert_eq!(previous.range_start, local(2026, 8, 14, 15, 0));
+        assert!(current.contains_timestamp(boundary));
+        assert!(!previous.contains_timestamp(boundary));
+        assert!(!current.contains_timestamp(now));
     }
 }

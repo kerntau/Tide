@@ -8,15 +8,15 @@
   import { cubicOut } from "svelte/easing";
   import { fade } from "svelte/transition";
   import { modelColor, formatCost, formatModelCost, formatTokens, formatAxisTokens, currencySymbol, convertCost, projectColor } from "../utils/format.js";
-  import { settings } from "../stores/settings.js";
-  import { activeOffset, activePeriod, chartMetric, chartMode, chartSegmentMode, chartShowTotal } from "../stores/usage.js";
+  import { activeOffset, activePeriod, customWindow, chartMetric, chartMode, chartSegmentMode, chartShowTotal } from "../stores/usage.js";
   import type { ChartBucket } from "../types/index.js";
   import { bucketCenter, filterVisibleChartBuckets, getXAxisTicks } from "./chartBuckets.js";
-  import { lineChartPeak, lineSeriesValues } from "./chartLines.js";
+  import { areaPath, chartScaleMax, lineChartPeak, lineSeriesValues, smoothPath } from "./chartLines.js";
   import { shareLabel } from "./breakdownMetric.js";
   import { pieHitSectorPaths } from "./pieHitAreas.js";
   interface Props {
     buckets: ChartBucket[];
+    minutes?: number | null;
     inspectBucket: (key: string) => void;
     highlightedKey?: string;
     legend: Snippet;
@@ -26,7 +26,7 @@
     /** Null hides the "by project" option. */
     projectBuckets?: ChartBucket[] | null;
   }
-  let { buckets, dataKey, agentBuckets, projectBuckets, projectAvailable, inspectBucket, legend, highlightedKey = $bindable("") }: Props = $props();
+  let { buckets, minutes, dataKey, agentBuckets, projectBuckets, projectAvailable, inspectBucket, legend, highlightedKey = $bindable("") }: Props = $props();
 
   // 由采集器注册的来源标识与速览、运行总览和热力图复用同一组颜色。
   function sourceColor(id: string) {
@@ -40,7 +40,6 @@
     ($chartSegmentMode === "project" && !canGroupProjects) ? "model" : $chartSegmentMode
   );
 
-  const hiddenModels = $derived($settings.hiddenModels);
   const segmentColorFn = $derived(
     segmentMode === "agent" ? sourceColor : segmentMode === "project" ? projectColor : modelColor,
   );
@@ -65,17 +64,13 @@
     return byTokens ? formatTokens(v) : formatCost(v);
   }
 
-  // Filter hidden models from buckets (only applies in model mode); `total`
-  // is in the chosen metric.
-  let filteredBuckets = $derived(
-    activeBuckets.map((b) => {
-      const segs = segmentMode === "model"
-        ? b.segments.filter((s) => !hiddenModels.includes(s.model_key))
-        : b.segments;
-      return { ...b, label: $tr.chart.bucketLabel(b.label, b.sort_key), segments: segs, total: segs.reduce((sum, s) => sum + val(s), 0) };
-    })
-  );
-  let visibleBuckets = $derived(filterVisibleChartBuckets(filteredBuckets, $activePeriod, $activeOffset));
+  // 金额和用量共用分段，只按当前指标计算总量。
+  let metricBuckets = $derived(activeBuckets.map((bucket) => ({
+    ...bucket,
+    label: minutes && minutes < 60 ? bucket.label : $tr.chart.bucketLabel(bucket.label, bucket.sort_key),
+    total: bucket.segments.reduce((sum, segment) => sum + val(segment), 0),
+  })));
+  let visibleBuckets = $derived($customWindow ? metricBuckets : filterVisibleChartBuckets(metricBuckets, $activePeriod, $activeOffset));
 
   let plotWidth = $state(0);
   let plotHeight = $state(0);
@@ -83,8 +78,10 @@
   let chartWidth = $derived(plotWidth || 280);
   const chartTitle = $derived.by(() => {
     if ($chartMode === "pie") return byTokens ? msg("用量占比") : msg("费用占比");
-    if ($activePeriod === "year") return byTokens ? msg("每月用量") : msg("每月费用");
-    if ($activePeriod === "week" || $activePeriod === "month") return byTokens ? msg("每日用量") : msg("每日费用");
+    if (minutes === 1) return byTokens ? msg("每分钟用量") : msg("每分钟费用");
+    if (minutes === 15) return byTokens ? msg("每 15 分钟用量") : msg("每 15 分钟费用");
+    if (buckets[0]?.sort_key?.length === 7) return byTokens ? msg("每月用量") : msg("每月费用");
+    if (buckets[0]?.sort_key?.length === 10) return byTokens ? msg("每日用量") : msg("每日费用");
     return byTokens ? msg("每小时用量") : msg("每小时费用");
   });
 
@@ -224,12 +221,8 @@
     }));
   });
 
-  function niceMax(v: number): number {
-    if (!(v > 0)) return 1;
-    const peak = byTokens ? Math.max(4, v) : v;
-    const magnitude = 10 ** Math.floor(Math.log10(peak));
-    const rounded = [1, 1.2, 1.6, 2, 2.4, 3, 4, 5, 6, 8, 10].find((step) => step * magnitude >= peak);
-    return (rounded ?? 10) * magnitude;
+  function niceMax(v: number) {
+    return chartScaleMax(v, byTokens);
   }
 
   function yLabel(v: number): string {
@@ -263,7 +256,7 @@
   // 占比与明细共用整个统计周期，趋势图的时间轴截断不改变合计。
   let pieSlices = $derived.by(() => {
     const merged = new Map<string, { key: string; name: string; cost: number; tokens: number }>();
-    for (const b of filteredBuckets) {
+    for (const b of metricBuckets) {
       for (const s of b.segments) {
         const existing = merged.get(s.model_key);
         if (existing) {
@@ -380,28 +373,6 @@
       x: bucketCenter(i, n, true) * chartWidth,
       y: chartHeight - (v / niceM) * chartHeight,
     }));
-  }
-
-  // Smooth SVG path from points (cardinal spline approximation)
-  function smoothPath(pts: Array<{x: number; y: number}>): string {
-    if (pts.length === 0) return "";
-    if (pts.length === 1) return `M${pts[0].x},${pts[0].y}`;
-    let d = `M${pts[0].x},${pts[0].y}`;
-    for (let i = 1; i < pts.length; i++) {
-      const prev = pts[i - 1];
-      const curr = pts[i];
-      const cpx = (prev.x + curr.x) / 2;
-      d += ` C${cpx},${prev.y} ${cpx},${curr.y} ${curr.x},${curr.y}`;
-    }
-    return d;
-  }
-
-  function areaPath(pts: Array<{x: number; y: number}>): string {
-    if (pts.length === 0) return "";
-    const line = smoothPath(pts);
-    const last = pts[pts.length - 1];
-    const first = pts[0];
-    return `${line} L${last.x},${chartHeight} L${first.x},${chartHeight} Z`;
   }
 
   function bucketAriaLabel(bucket: ChartBucket): string {
@@ -688,7 +659,7 @@
             {#each lineData() as ld, index}
               <g class="line-series" class:muted={highlightedKey !== "" && ld.key !== highlightedKey}>
                 <!-- Area fill -->
-                <path d={areaPath(ld.points)} fill="url(#grad-{index})" class="area-path"/>
+                <path d={areaPath(ld.points, chartHeight)} fill="url(#grad-{index})" class="area-path"/>
                 <!-- Line -->
                 <path
                   d={smoothPath(ld.points)}
@@ -768,7 +739,7 @@
   {#if $chartMode !== "pie" && !noCost}
     <div class="desktop-axis">
       {#each axisTicks as tick}
-        <span style:left={tick.position * 100 + "%"}>{tick.label}</span>
+        <span style:--position={tick.position * 100 + "%"}>{tick.label}</span>
       {/each}
     </div>
   {/if}
@@ -1143,12 +1114,15 @@
   }
   .desktop-axis span {
     position: absolute;
+    left: clamp(0%, var(--position), 100%);
     transform: translateX(-50%);
     font-size: var(--fs-fine);
     color: var(--t2);
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
+  .desktop-axis span:first-child:not(:only-child) { left: max(20px, var(--position)); }
+  .desktop-axis span:last-child:not(:only-child) { left: min(100% - 20px, var(--position)); }
   .desktop .detail-head { margin: 0; gap: 6px; }
   .desktop .detail-rows {
     margin-top: 8px;

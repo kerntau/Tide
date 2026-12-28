@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AgentFilter from "./AgentFilter.svelte";
   import EffortBadge from "./EffortBadge.svelte";
   import RequestLink from "./RequestLink.svelte";
   import { localModelLabel, msg } from "../i18n/desktop.js";
@@ -63,12 +64,7 @@
       {#if tab === 'sessions'}
         <label><input type="checkbox" bind:checked={showHistory} />{msg("包含近 1 小时会话")}</label>
       {/if}
-      <select bind:value={selected} aria-label={msg("筛选 Agent")}>
-        <option value="">{msg("全部 Agent")}</option>
-        {#each agents as agent (agent.id)}
-          <option value={agent.id}>{agent.name}</option>
-        {/each}
-      </select>
+      <AgentFilter id="live-agent" {agents} bind:value={selected} />
     </div>
   </div>
 
@@ -242,8 +238,8 @@
 <style>
   .agent-label { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; vertical-align: middle }
   .pid span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-  .issue-count { min-width: 24px; padding: 2px 6px; font-weight: 600; border-radius: 5px; color: var(--red); background: color-mix(in srgb, currentColor 8%, transparent); }
-  .issue-count.slow { color: var(--amber); }
+  .issue-count { min-width: 24px; padding: 2px 6px; font-weight: 600; border-radius: 5px; color: var(--tide-danger); background: color-mix(in srgb, currentColor 8%, transparent); }
+  .issue-count.slow { color: var(--tide-warning); }
   .issue-count:hover { background: color-mix(in srgb, currentColor 15%, transparent); }
   .zero { color: var(--muted); }
   @container monitor (max-width: 1000px) {

@@ -1,9 +1,6 @@
-//! 桌面版只编译本地会话解析、离线定价和图表聚合。
+//! 桌面版只在这里解析本地会话、聚合图表，沿用监控层的分档计费结果。
 pub mod cursor_parser;
 pub mod device_aggregation;
 pub mod gemini_parser;
-pub mod integrations;
 pub mod kimi_parser;
 pub mod parser;
-pub mod pricing;
-pub mod pricing_fallback;

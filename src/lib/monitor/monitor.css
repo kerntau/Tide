@@ -7,15 +7,11 @@
   --muted: color-mix(in srgb, var(--t3) 55%, var(--t2));
   --line: var(--border);
   --wash: color-mix(in srgb, var(--accent) 13%, transparent);
-  --green: light-dark(#735caa, #beaceb);
-  --red: var(--ch-minus);
-  --amber: light-dark(#9a620a, #e8a060);
   --gap: clamp(8px, .8vw, 12px);
   --pad: clamp(11px, 1vw, 16px);
   --label: 12px;
   --number: clamp(18px, 1.5vw, 22px);
   --hairline: 1px solid var(--line);
-  --accent: var(--tide);
   container: monitor / inline-size;
   color: var(--ink);
   font: 400 max(13px, var(--fs-body))/1.45 var(--font-ui);
@@ -58,7 +54,7 @@
 
   option { background: var(--paper); color: var(--ink) }
   .panel.alerts { flex: none; max-height: 24vh; overflow-y: auto }
-  .alerts summary { padding: 8px 16px; cursor: var(--cursor-action); color: var(--amber); font-size: 13px }
+  .alerts summary { padding: 8px 16px; cursor: var(--cursor-action); color: var(--tide-warning); font-size: 13px }
   .session-link { color: var(--accent); font-weight: 550; white-space: nowrap }
   .session-link:hover { text-decoration: underline }
   .icon {
@@ -68,7 +64,7 @@
   }
   .icon:hover:not(:disabled) { background: var(--soft); border-color: var(--line); color: var(--ink) }
   .banner {
-    color: var(--red); background: color-mix(in srgb, var(--red) 8%, var(--paper));
+    color: var(--tide-danger); background: color-mix(in srgb, var(--tide-danger) 8%, var(--paper));
     padding: 10px 14px; border-radius: 10px; font-size: 13px; overflow-wrap: anywhere;
   }
   .panel {
@@ -111,32 +107,44 @@
   }
   .readings small { color: var(--secondary); font-size: 12px; font-weight: 400; margin-left: 5px; letter-spacing: normal }
   .readings p { color: var(--muted); font-size: 11.5px; margin-top: 3px }
-  .readings .issues { color: var(--red); font-size: 11px }
+  .readings .issues { color: var(--tide-danger); font-size: 11px }
   .readings.overview { grid-template-columns: 1fr 1fr .95fr 1.25fr }
   .readings.overview p span { white-space: nowrap }
-  .readings .green { color: var(--green) }
+  .readings .cache-hit { color: var(--tide-cache-read) }
 
   .filters, .filters label { display: flex; align-items: center; gap: 8px; color: var(--secondary); font-size: 12px }
-  .filters input { accent-color: var(--accent); margin: 0; cursor: var(--cursor-action) }
-  .filters select, &.agent-view select {
-    color: var(--secondary);
-    background: var(--paper);
+  .panel-head .heading { display: flex; align-items: center; gap: 10px; }
+  .panel-head .heading span { color: var(--muted); font-size: var(--label); }
+  .search, .tool-button {
+    height: 29px;
+    padding: 0 9px;
     border: var(--hairline);
     border-radius: var(--tabbar-radius);
-    padding: 0 9px;
-    font: inherit;
-    height: 28px;
+    background: var(--paper);
+    color: var(--secondary);
+    font: 500 var(--label)/1.4 var(--font-ui);
+    white-space: nowrap;
   }
-  .filters select:hover, &.agent-view select:hover { color: var(--ink); border-color: var(--muted) }
-  .filters label, .filters select, &.agent-view select { cursor: var(--cursor-action) }
-  &.agent-view select { padding: 0 6px; font-size: 12px; }
+  .tool-button:hover, .tool-button[aria-pressed="true"] {
+    color: var(--accent);
+    background: var(--soft);
+    border-color: color-mix(in srgb, var(--accent) 36%, var(--line));
+  }
+  .search { display: flex; align-items: center; gap: 7px; min-width: 0; font-weight: 400; cursor: text; color: var(--muted); }
+  .search svg { flex: none; }
+  .search input { width: 100%; min-width: 0; font: inherit; outline: none; color: var(--ink); background: transparent; border: 0; }
+  .search input::placeholder { color: var(--muted); }
+  .search:focus-within { border-color: var(--accent); }
+  .filters input { accent-color: var(--accent); margin: 0; cursor: var(--cursor-action) }
+  .filters label { cursor: var(--cursor-action) }
+
   &.agent-view .table-wrap table { min-width: 0; }
   &.agent-view .table-wrap :is(th, td) { white-space: nowrap; }
   &.agent-view .table-wrap .focused td { background: color-mix(in srgb, var(--accent) 6%, var(--paper)); }
   &.agent-view .table-wrap .focused td:first-child { box-shadow: 1px 0 var(--line), inset 2px 0 var(--accent); }
   .live .note { font-size: 12px; color: var(--muted); padding: 10px var(--pad); border-top: var(--hairline) }
-  .live .warning { background: color-mix(in srgb, var(--amber) 12%, var(--paper)); color: var(--amber) }
-  .live .failed { color: var(--red) }
+  .live .warning { background: color-mix(in srgb, var(--tide-warning) 12%, var(--paper)); color: var(--tide-warning) }
+  .live .failed { color: var(--tide-danger) }
   .session-list { --session-height: 58px; --session-gap: 12px; --session-start: 50px }
   .session-list:has(.requests-link) { --action-space: calc(76px + var(--pad)) }
   .session-list:lang(en):has(.requests-link) { --action-space: calc(108px + var(--pad)) }
@@ -202,7 +210,7 @@
     color: var(--secondary); font-size: 11px; font-weight: 500; line-height: 1.6;
     padding: 1px 8px; border-radius: 20px; white-space: nowrap;
   }
-  .status.ok { color: var(--green); background: color-mix(in srgb, var(--green) 10%, var(--paper)) }
+  .status.ok { color: var(--tide); background: color-mix(in srgb, var(--tide) 10%, var(--paper)) }
   .status.ok::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: currentColor }
   .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px }
   .chips:empty { display: none }
@@ -257,7 +265,7 @@
   .empty p { font-size: 12.5px; color: var(--muted) }
 
   .alerts ul { padding: 0 20px 16px 36px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--secondary) }
-  .alerts li::marker { color: var(--amber) }
+  .alerts li::marker { color: var(--tide-warning) }
 
   @media (max-height: 700px) {
     .live .panel-head, .history-models .panel-head { padding-block: 6px }
@@ -274,6 +282,8 @@
   }
 
   @container monitor (max-width: 910px) {
+    .panel-head .heading { display: grid; gap: 1px; }
+    .tool-button, .search { padding-inline: 6px; }
     .readings > div { padding: 0 9px }
     .readings p { font-size: 11px }
     .readings small { font-size: 11px }

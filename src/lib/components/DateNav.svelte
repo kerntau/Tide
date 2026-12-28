@@ -1,108 +1,55 @@
 <script lang="ts">
   import { msg } from "../i18n/desktop.js";
   import { tr } from "../i18n/index.js";
+  import { activeOffset, customWindow } from "../stores/usage.js";
+  import type { DailyUsage } from "../monitor/types.js";
+  import Icon from "../monitor/Icon.svelte";
+  import DateRangePicker from "./DateRangePicker.svelte";
 
-  interface Props {
+  let { periodLabel, hasEarlierData, agent, today, daily, preset }: {
     periodLabel: string;
+    preset?: { start: string; end: string } | null;
     hasEarlierData: boolean;
-    isAtPresent: boolean;
-    onBack: () => void;
-    onForward: () => void;
-    onReset: () => void;
+    agent: string;
+    today: string;
+    daily: DailyUsage[];
+  } = $props();
+
+  function reset() {
+    $customWindow = null;
+    $activeOffset = 0;
   }
-  let { periodLabel, hasEarlierData, isAtPresent, onBack, onForward, onReset }: Props = $props();
 </script>
 
 <div class="date-nav">
-  <button
-    class="arrow"
-    disabled={!hasEarlierData}
-    onclick={onBack}
-    aria-label={$tr.popover.previousPeriodAria}
-    title={$tr.popover.previousPeriodAria}
-  >
-    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m10 3-5 5 5 5" /></svg>
-  </button>
-
-  <button
-    class="label"
-    onclick={onReset}
-    disabled={isAtPresent}
-    aria-label={isAtPresent ? periodLabel : periodLabel + " · " + $tr.popover.currentPeriodAria}
-    title={isAtPresent ? periodLabel : msg("回到当前时段")}
-  >{periodLabel}</button>
-
-  <button
-    class="arrow"
-    disabled={isAtPresent}
-    onclick={onForward}
-    aria-label={$tr.popover.nextPeriodAria}
-    title={$tr.popover.nextPeriodAria}
-  >
-    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg>
-  </button>
+  {#if $customWindow || $activeOffset < 0}
+    <button class="arrow" onclick={reset} title={msg("回到当前时段")} aria-label={msg("回到当前时段")}>
+      <Icon name="refresh" size={14} />
+    </button>
+  {/if}
+  {#if !$customWindow}
+    <button class="arrow" disabled={!hasEarlierData} onclick={() => $activeOffset--}
+      aria-label={$tr.popover.previousPeriodAria} title={$tr.popover.previousPeriodAria}>
+      <Icon name="left" size={16} />
+    </button>
+  {/if}
+  <DateRangePicker {preset} {today} {daily} {agent} value={$customWindow} label={periodLabel}
+    onApply={window => { $activeOffset = 0; $customWindow = window; }} />
+  {#if !$customWindow}
+    <button class="arrow" disabled={$activeOffset === 0} onclick={() => $activeOffset++}
+      aria-label={$tr.popover.nextPeriodAria} title={$tr.popover.nextPeriodAria}>
+      <Icon name="right" size={16} />
+    </button>
+  {/if}
 </div>
 
 <style>
-  .date-nav {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    padding: 0;
-    font-variant-numeric: tabular-nums;
-  }
+  .date-nav { display: flex; align-items: center; gap: 3px; min-width: 0; }
   .arrow {
-    background: none;
-    border: none;
-    display: grid;
-    place-items: center;
-    color: var(--t2);
-    cursor: var(--cursor-action);
-    width: 32px;
-    height: 32px;
-    border-radius: 7px;
-    transition: color var(--t-fast) ease, opacity var(--t-fast) ease, background var(--t-fast) ease;
-    line-height: 1;
+    display: grid; place-items: center; width: 27px; height: 28px; flex: none; border: none;
+    background: none; border-radius: var(--tide-control); color: var(--t2); cursor: var(--cursor-action);
+    transition: background var(--t-fast), color var(--t-fast);
   }
-  .arrow svg {
-    width: 14px;
-    height: 14px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.6;
-    stroke-linejoin: round;
-    stroke-linecap: round;
-    transition: transform var(--t-fast) var(--ease-out);
-  }
-  .arrow:first-child:hover:enabled svg { transform: translateX(-2px); }
-  .arrow:last-child:hover:enabled svg { transform: translateX(2px); }
-  .arrow:hover:not(:disabled) {
-    color: var(--t1);
-    background: var(--surface-hover);
-  }
-  .arrow:disabled {
-    color: var(--t4, var(--t3));
-    cursor: default;
-    opacity: 0.4;
-  }
-  .label {
-    background: none;
-    border: none;
-    font: 500 var(--fs-body)/1 var(--font-ui);
-    color: var(--t1);
-    letter-spacing: 0.2px;
-    cursor: default;
-    padding: 9px 8px;
-    min-width: 132px;
-    border-radius: 4px;
-    transition: color var(--t-fast) ease;
-  }
-  .label:enabled {
-    cursor: var(--cursor-action);
-  }
-  .label:enabled:hover {
-    background: var(--surface-press);
-    color: var(--accent);
-  }
+  .arrow:hover:enabled { background: var(--surface-hover); color: var(--tide); }
+  .arrow:disabled { cursor: default; opacity: .35; }
 </style>

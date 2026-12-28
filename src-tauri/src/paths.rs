@@ -29,10 +29,7 @@ fn config() -> Option<PathBuf> {
     dirs::config_dir()
 }
 
-/// Default Claude Code project-logs roots. May be overridden by
-/// `$CLAUDE_CONFIG_DIR` (comma-separated list of directories). The env-var
-/// branch is handled in `usage::integrations` to preserve existing caller
-/// semantics; this function returns the *default* roots only.
+/// Claude Code 默认项目目录，显式目录由监控入口统一处理。
 pub fn claude_project_roots_default() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     if let Some(cfg) = config() {
@@ -49,19 +46,10 @@ pub fn codex_sessions_default() -> Option<PathBuf> {
     home().map(|h| h.join(".codex").join("sessions"))
 }
 
-/// Codex's thread-name index, for session titles in the project breakdown.
-/// Honors `$CODEX_HOME`.
-pub fn codex_session_index_file() -> Option<PathBuf> {
-    env::var_os("CODEX_HOME")
-        .map(PathBuf::from)
-        .or_else(|| home().map(|h| h.join(".codex")))
-        .map(|dir| dir.join("session_index.jsonl"))
-}
-
 /// Default Kimi Code CLI session-log roots. The current CLI stores `wire.jsonl`
 /// files under `~/.kimi-code/sessions`; the legacy `kimi-cli` used
 /// `~/.kimi/sessions`. Both are returned so either install is picked up. May be
-/// overridden by `$KIMI_DATA_DIR` (handled in `usage::integrations`).
+/// overridden by `$KIMI_DATA_DIR`.
 pub fn kimi_sessions_defaults() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     if let Some(h) = home() {
@@ -131,23 +119,6 @@ pub fn cursor_workspace_storage_default() -> Option<PathBuf> {
                 .join("User")
                 .join("workspaceStorage")
         })
-    }
-}
-
-/// The Claude projects root of a config directory the user added in Settings
-/// (Settings → Integrations → Claude directories): `<dir>/projects`, or `dir`
-/// itself when it already is one. Only absolute paths, so nothing resolves
-/// against the app's working directory. These roots are known only at run
-/// time, so `accessed_paths` cannot list them.
-pub fn claude_extra_project_root(dir: &str) -> Option<PathBuf> {
-    let dir = PathBuf::from(dir.trim());
-    if dir.as_os_str().is_empty() || !dir.is_absolute() {
-        return None;
-    }
-    if dir.file_name().is_some_and(|name| name == "projects") {
-        Some(dir)
-    } else {
-        Some(dir.join("projects"))
     }
 }
 
@@ -264,29 +235,43 @@ fn local_drive(path: &std::path::Path) -> bool {
 /// 默认目录：按本机已安装的 Agent 扫描会话日志；环境变量可覆盖部分路径（方便测试）。
 pub(crate) fn monitor_roots() -> crate::monitor::Roots {
     use crate::monitor::{AgentKind, Roots};
-    use crate::usage::integrations::UsageIntegrationId;
     let mut entries = Vec::new();
     let mut sqlite = Vec::new();
     let Some(home) = home() else {
         return Roots { entries, sqlite };
     };
-    for root in crate::usage::integrations::detect_claude_roots() {
-        entries.push((AgentKind::ClaudeCode, root.path));
-    }
-    for (kind, source) in [
-        (AgentKind::Kimi, UsageIntegrationId::Kimi),
-        (AgentKind::Cursor, UsageIntegrationId::Cursor),
+    for (kind, roots) in [
+        (
+            AgentKind::ClaudeCode,
+            log_roots(
+                "CLAUDE_CONFIG_DIR",
+                "projects",
+                claude_project_roots_default,
+            ),
+        ),
+        (
+            AgentKind::Kimi,
+            log_roots("KIMI_DATA_DIR", "sessions", kimi_sessions_defaults),
+        ),
+        (
+            AgentKind::Cursor,
+            log_roots("CURSOR_USER_DIR", "workspaceStorage", || {
+                cursor_workspace_storage_default().into_iter().collect()
+            }),
+        ),
     ] {
-        entries.extend(source.detect_roots().into_iter().map(|root| (kind, root)));
+        entries.extend(roots.into_iter().map(|root| (kind, root)));
     }
     if let Some(root) = gemini_sessions_default() {
         entries.push((AgentKind::Gemini, root));
     }
-    if let Some(sessions) = UsageIntegrationId::Codex
-        .detect_roots()
-        .into_iter()
-        .find(|p| p.is_absolute())
-    {
+    let codex = env::var("CODEX_HOME")
+        .ok()
+        .map(|raw| raw.trim().to_owned())
+        .filter(|raw| !raw.is_empty())
+        .map(|path| log_dir(path.into(), "sessions"))
+        .or_else(codex_sessions_default);
+    if let Some(sessions) = codex.filter(|path| path.is_absolute()) {
         entries.push((AgentKind::Codex, sessions.clone()));
         entries.push((
             AgentKind::Codex,
@@ -346,6 +331,45 @@ pub(crate) fn monitor_roots() -> crate::monitor::Roots {
     Roots { entries, sqlite }
 }
 
+// 允许传入 Agent 数据目录或已经定位到的会话子目录。
+fn log_dir(path: PathBuf, leaf: &str) -> PathBuf {
+    if path.ends_with(leaf) {
+        path
+    } else if leaf == "workspaceStorage" && path.ends_with("Cursor") {
+        path.join("User").join(leaf)
+    } else {
+        path.join(leaf)
+    }
+}
+
+// Windows 下忽略大小写和分隔符差异，避免同一个根目录扫描两遍。
+fn log_root_key(path: &std::path::Path) -> String {
+    let unified = path.to_string_lossy().replace('\\', "/");
+    let trimmed = unified.trim_end_matches('/');
+    let key = if trimmed.is_empty() { "/" } else { trimmed };
+    if cfg!(windows) {
+        key.to_lowercase()
+    } else {
+        key.to_string()
+    }
+}
+
+fn log_roots(variable: &str, leaf: &str, defaults: impl FnOnce() -> Vec<PathBuf>) -> Vec<PathBuf> {
+    let configured = env::var(variable).unwrap_or_default();
+    let mut roots: Vec<_> = configured
+        .split(',')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|path| log_dir(path.into(), leaf))
+        .collect();
+    if roots.is_empty() {
+        roots = defaults();
+    }
+    let mut seen = std::collections::HashSet::new();
+    roots.retain(|path| seen.insert(log_root_key(path)));
+    roots
+}
+
 fn env_dir(name: &str) -> Option<PathBuf> {
     let value = std::env::var_os(name)?;
     let path = PathBuf::from(value);
@@ -394,13 +418,51 @@ mod tests {
     }
 
     #[test]
+    fn root_keys_ignore_separators_and_trailing_ones() {
+        let key = |p: &str| log_root_key(std::path::Path::new(p));
+        assert_eq!(
+            key("/home/u/.claude/projects/"),
+            key("/home/u/.claude/projects")
+        );
+        if cfg!(windows) {
+            assert_eq!(
+                key(r"C:\Users\U\.claude\projects"),
+                key("c:/users/u/.claude/projects/")
+            );
+        } else {
+            assert_ne!(key("/home/U/.claude"), key("/home/u/.claude"));
+        }
+    }
+
+    #[test]
+    fn log_directory_accepts_data_root_and_session_root() {
+        for (base, leaf, expected) in [
+            ("test", "projects", "test/projects"),
+            ("test/sessions", "sessions", "test/sessions"),
+            ("Cursor", "workspaceStorage", "Cursor/User/workspaceStorage"),
+            (
+                "Cursor/User",
+                "workspaceStorage",
+                "Cursor/User/workspaceStorage",
+            ),
+        ] {
+            assert_eq!(log_dir(base.into(), leaf), PathBuf::from(expected));
+        }
+    }
+
+    #[test]
     fn antigravity_app_ide_and_cli_are_read_and_listed() {
         let home = gemini_home().unwrap();
-        let roots = crate::usage::integrations::UsageIntegrationId::Gemini.detect_roots();
+        let roots = monitor_roots().sqlite;
         let listed: Vec<_> = accessed_paths().into_iter().map(|p| p.path).collect();
         for dir in ["antigravity", "antigravity-ide", "antigravity-cli"] {
             let path = home.join(dir).join("conversations");
-            assert!(roots.contains(&path), "not read: {dir}");
+            assert!(
+                roots.iter().any(
+                    |(kind, root)| *kind == crate::monitor::AgentKind::Antigravity && root == &path
+                ),
+                "not read: {dir}"
+            );
             assert!(listed.contains(&path), "not listed: {dir}");
         }
     }

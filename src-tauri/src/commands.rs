@@ -64,6 +64,28 @@ pub(crate) async fn history(
         .await
 }
 
+/// 历史分析与看板共用原生时间边界和模型分组规则。
+#[tauri::command]
+pub(crate) async fn history_models(
+    state: tauri::State<'_, AppState>,
+    time_window: (i64, i64),
+    agent: String,
+    split_providers: bool,
+    history_count: usize,
+) -> Result<Vec<crate::monitor::ModelUsage>, String> {
+    state
+        .access(move |sampler| {
+            let (_, bounds) = period::custom_bounds(time_window, chrono::Local::now())?;
+            Ok(sampler.models_in_window(
+                bounds.request_window(),
+                &agent,
+                split_providers,
+                history_count,
+            ))
+        })
+        .await
+}
+
 /// 复用同一份本地历史生成指定 Agent、周期和偏移量的图表。
 #[tauri::command]
 pub(crate) async fn desktop_usage(
@@ -73,6 +95,7 @@ pub(crate) async fn desktop_usage(
     offset: i32,
     split_providers: Option<bool>,
     include_projects: Option<bool>,
+    time_window: Option<(i64, i64)>,
 ) -> Result<UsagePayload, String> {
     if provider != "all" && !AgentKind::ALL.iter().any(|kind| kind.id() == provider) {
         return Err("未知的 Agent".into());
@@ -84,11 +107,17 @@ pub(crate) async fn desktop_usage(
     }
     state
         .access(move |sampler| {
-            let bounds = period::resolve_period_bounds(&period, offset)?;
+            let (scale, bounds) = match time_window {
+                Some(window) => period::custom_bounds(window, chrono::Local::now())?,
+                None => (
+                    period.as_str(),
+                    period::resolve_period_bounds(&period, offset)?,
+                ),
+            };
             Ok(aggregate_period(
                 sampler.records(),
                 &provider,
-                &period,
+                scale,
                 bounds,
                 split_providers.unwrap_or_default(),
                 include_projects.unwrap_or_default(),

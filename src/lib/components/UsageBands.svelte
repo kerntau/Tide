@@ -1,18 +1,18 @@
 <script lang="ts">
   import { localModelLabel, msg } from "../i18n/desktop.js";
-  import { effortLabel, modelName, priceBand, priceIssue } from "../monitor/requestLog";
-  import { agentName, fmtInt, fmtCost } from "../monitor/types";
+  import { effortLabel, modelName, priceBand, priceIssue, referenceNote } from "../monitor/requestLog";
+  import { agentName, fmtInt, fmtCost, type Currency } from "../monitor/types";
   import { chartMetric } from "../stores/usage.js";
   import { shareLabel, sharePercent } from "./breakdownMetric.js";
-  import { settings } from "../stores/settings.js";
   import { modelColor, formatTokens } from "../utils/format.js";
   import EffortBadge from "../monitor/EffortBadge.svelte";
   import PriceTier from "../monitor/PriceTier.svelte";
   import RequestLink from "../monitor/RequestLink.svelte";
   import type { UsageGroup, UsageVariant } from "./breakdownMetric.js";
 
-  let { row, byAgent, modelHints, openGroup }: {
+  let { row, currency, byAgent, modelHints, openGroup }: {
     row: UsageGroup;
+    currency: Currency;
     byAgent: boolean;
     modelHints?: Record<string, string>;
     openGroup?: (row: UsageGroup, variant?: UsageVariant) => void;
@@ -22,7 +22,7 @@
   const groups = $derived.by(() => {
     const grouped = new Map<string, { sample: UsageVariant; rows: UsageVariant[]; confirmed: number; count: number }>();
     for (const band of row.variants) {
-      const key = JSON.stringify([band.agent, band.model, band.provider, band.rate, band.issue]);
+      const key = JSON.stringify([band.agent, band.model, band.provider, band.rate, band.issue, band.reference_model]);
       const group = grouped.get(key) ?? { sample: band, rows: [], confirmed: 0, count: 0 };
       group.rows.push(band);
       group.count += band.count;
@@ -71,7 +71,7 @@
             </span>
             <span class="quantity">{msg("{0} 条记录", fmtInt(band.count))}</span>
             <span title={fmtInt(band.tokens)}>{formatTokens(band.tokens)}{msg(" Token")}</span>
-            <b>{rate ? fmtCost(band.cost, $settings.currency === "CNY" ? "CNY" : "USD") : "—"}</b>
+            <b>{rate ? fmtCost(band.cost, currency) : "—"}</b>
             {#if openGroup}
               <RequestLink scope={[label, effortLabel(band.effort), priceBand(rate)].join(" · ")}
                 onclick={() => openGroup?.(row, band)} />
@@ -81,13 +81,16 @@
       </div>
       <details open={groups.length === 1}>
         <summary>{origin(group.confirmed, group.count)} · {localModelLabel(sample.model)}
-          {#if rate?.threshold}
+          {#if rate?.reference}
+            · {msg("参考价")}
+          {:else if rate?.threshold}
             · {msg("单次输入（含缓存）")}{rate.tier === "long" ? ">" : "≤"} {fmtInt(rate.threshold)}
           {:else}
             · {rate ? msg("官方单价") : msg("未计价原因")}
           {/if}
         </summary>
         {#if rate}
+          {#if rate.reference}<p>{referenceNote(rate, sample.reference_model)}</p>{/if}
           <p>{msg("每百万 Token（")}{rate.cny ? msg("元") : msg("美元")}{msg("） · 输入")} {rate.input} {msg("· 缓存读取")} {rate.read} {msg("· 输出")} {rate.output}</p>
         {:else if sample.issue === "unknown_model" && modelHints?.[sample.model]}
           <p>{msg("同名请求曾返回")} {modelName(modelHints[sample.model])}{msg("。这部分仅有别名，未计入费用。")}</p>

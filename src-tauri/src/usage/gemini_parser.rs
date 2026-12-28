@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 
-use super::parser::{path_to_string, ParsedEntry, SessionParseResult};
+use super::parser::{ParsedEntry, SessionParseResult};
 
 // Unlike IgnoredAny, deserialize_any checks Unicode escapes, number ranges and
 // the JSON recursion limit just like Value. Don't count malformed tool payloads.
@@ -153,10 +153,7 @@ impl Record<false> {
     }
 }
 
-fn message_entry<const DOCUMENT: bool>(
-    message: &Record<DOCUMENT>,
-    session_key: &str,
-) -> Option<ParsedEntry> {
+fn message_entry<const DOCUMENT: bool>(message: &Record<DOCUMENT>) -> Option<ParsedEntry> {
     if message.kind.as_str()? != "gemini" {
         return None;
     }
@@ -187,22 +184,14 @@ fn message_entry<const DOCUMENT: bool>(
         cache_creation_5m_tokens: 0,
         cache_creation_1h_tokens: 0,
         cache_read_tokens: cached,
-        web_search_requests: 0,
-        billed_cost: None,
         unique_hash: None,
-        session_key: session_key.into(),
-        agent_scope: crate::stats::subagent::AgentScope::Main,
-        // ponytail: no project attribution; the chat log only has a project
-        // hash. Read `~/.gemini/projects.json` if per-project stats matter.
-        session_meta: None,
     })
 }
 
 /// For confirmed JSONL only: a standalone document (even in a .jsonl file)
 /// may instead wrap messages. The caller must establish that distinction.
 #[derive(Clone, Default)]
-pub(crate) struct GeminiLinesState {
-    session_key: String,
+struct GeminiLinesState {
     entries: Vec<ParsedEntry>,
     by_id: HashMap<String, usize>,
     records: usize,
@@ -210,16 +199,9 @@ pub(crate) struct GeminiLinesState {
 }
 
 impl GeminiLinesState {
-    pub(crate) fn new(path: &Path) -> Self {
-        Self {
-            session_key: format!("gemini-file:{}", path_to_string(path)),
-            ..Self::default()
-        }
-    }
-
     fn add<const DOCUMENT: bool>(&mut self, record: Record<DOCUMENT>) {
         self.records += 1;
-        let Some(entry) = message_entry(&record, &self.session_key) else {
+        let Some(entry) = message_entry(&record) else {
             return;
         };
         if let Value::String(id) = record.id {
@@ -232,7 +214,7 @@ impl GeminiLinesState {
         self.entries.push(entry);
     }
 
-    pub(crate) fn push_line(&mut self, line: &[u8]) {
+    fn push_line(&mut self, line: &[u8]) {
         let Ok(line) = std::str::from_utf8(line) else {
             self.invalid_utf8 = true;
             return;
@@ -244,17 +226,17 @@ impl GeminiLinesState {
         }
     }
 
-    pub(crate) fn finish(mut self, _path: &Path) -> SessionParseResult {
+    fn finish(mut self) -> SessionParseResult {
         if self.invalid_utf8 {
-            return (Vec::new(), Vec::new(), 0, true);
+            return (Vec::new(), 0, true);
         }
         self.entries.sort_by_key(|entry| entry.timestamp);
-        (self.entries, Vec::new(), self.records, true)
+        (self.entries, self.records, true)
     }
 }
 
-fn parse_gemini_session_text(text: &str, path: &Path) -> SessionParseResult {
-    let mut state = GeminiLinesState::new(path);
+fn parse_gemini_session_text(text: &str) -> SessionParseResult {
+    let mut state = GeminiLinesState::default();
     if let Ok(mut document) = serde_json::from_str::<Record<true>>(text) {
         if let Some(records) = document.messages.take() {
             for record in records {
@@ -277,14 +259,14 @@ fn parse_gemini_session_text(text: &str, path: &Path) -> SessionParseResult {
             state.push_line(line.as_bytes());
         }
     }
-    state.finish(path)
+    state.finish()
 }
 
 pub(crate) fn parse_gemini_session_file(path: &Path) -> SessionParseResult {
     let Ok(text) = std::fs::read_to_string(path) else {
-        return (Vec::new(), Vec::new(), 0, true);
+        return (Vec::new(), 0, true);
     };
-    parse_gemini_session_text(&text, path)
+    parse_gemini_session_text(&text)
 }
 
 #[cfg(test)]
@@ -298,11 +280,11 @@ mod tests {
         let text = format!(
             r#"{{"sessionId":"s","messages":[{{"id":"m1","timestamp":"2026-01-02T03:04:00.000Z","type":"user","content":"hi"}},{REPLY}]}}"#
         );
-        let (entries, _, records, _) = parse_gemini_session_text(&text, Path::new("k"));
+        let (entries, records, _) = parse_gemini_session_text(&text);
         assert_eq!(records, 2);
         assert_eq!(entries.len(), 1);
         let entry = &entries[0];
-        assert_eq!(entry.model, "gemini-2.5-pro".into());
+        assert_eq!(entry.model, "gemini-2.5-pro");
         assert_eq!(entry.input_tokens, 205);
         assert_eq!(entry.output_tokens, 100);
         assert_eq!(entry.cache_read_tokens, 1000);
@@ -312,7 +294,7 @@ mod tests {
     fn jsonl_keeps_the_last_record_per_message_id() {
         let rewritten = REPLY.replace("\"output\":80", "\"output\":90");
         let text = format!("{{\"sessionId\":\"s\"}}\n{REPLY}\n{rewritten}\nnot json\n");
-        let (entries, _, _, _) = parse_gemini_session_text(&text, Path::new("k"));
+        let (entries, _, _) = parse_gemini_session_text(&text);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].output_tokens, 110);
     }
@@ -320,10 +302,10 @@ mod tests {
     #[test]
     fn document_fallback_preserves_mixed_arrays_and_last_duplicate_key() {
         let text = format!(r#"{{"messages":null,"messages":[[],null,{REPLY},42]}}"#);
-        let (entries, _, records, _) = parse_gemini_session_text(&text, Path::new("s.jsonl"));
+        let (entries, records, _) = parse_gemini_session_text(&text);
         assert_eq!((entries.len(), records), (1, 4));
         let text = format!("{{\n\"messages\":[{REPLY}]\n}}");
-        let (entries, _, records, _) = parse_gemini_session_text(&text, Path::new("s.jsonl"));
+        let (entries, records, _) = parse_gemini_session_text(&text);
         assert_eq!((entries.len(), records), (1, 1));
     }
 
@@ -340,26 +322,25 @@ mod tests {
             let line = format!(r#"{{"payload":{bad},{}}}"#, &REPLY[1..REPLY.len() - 1]);
             assert!(serde_json::from_str::<Value>(&line).is_err());
             let text = format!("{REPLY}\n{line}");
-            let (entries, _, records, _) = parse_gemini_session_text(&text, Path::new("s"));
+            let (entries, records, _) = parse_gemini_session_text(&text);
             assert_eq!((entries.len(), records), (1, 1));
         }
     }
 
     #[test]
     fn resumed_lines_rewrite_prior_entry_and_reject_invalid_file_utf8() {
-        let path = Path::new("s");
-        let mut state = GeminiLinesState::new(path);
+        let mut state = GeminiLinesState::default();
         state.push_line(REPLY.as_bytes());
         state.push_line(b"42\n");
         let mut resumed = state.clone();
         resumed.push_line(REPLY.replace("\"output\":80", "\"output\":90").as_bytes());
-        let (entries, _, records, _) = resumed.finish(path);
+        let (entries, records, _) = resumed.finish();
         assert_eq!(
             (entries.len(), records, entries[0].output_tokens),
             (1, 3, 110)
         );
         state.push_line(&[0xff, b'\n']);
-        let (entries, _, records, _) = state.finish(path);
+        let (entries, records, _) = state.finish();
         assert!(entries.is_empty());
         assert_eq!(records, 0);
     }

@@ -157,7 +157,6 @@
 
 <style>
   dialog {
-    --primary: var(--highlight, light-dark(#2176af, #65b8eb));
     --columns: minmax(0, 1fr) 74px 98px;
     width: min(560px, calc(100vw - 40px));
     max-height: calc(100vh - 48px);
@@ -205,9 +204,9 @@
   .actions { margin-top: 14px; gap: 8px; }
   .actions button { font-size: 12px; }
   .auto[aria-pressed="true"] {
-    background: color-mix(in srgb, var(--primary) 10%, transparent);
+    background: color-mix(in srgb, var(--tide) 10%, transparent);
     border-color: transparent;
-    color: var(--primary);
+    color: var(--tide);
   }
   .columns, label { display: grid; grid-template-columns: var(--columns); align-items: center; }
   .columns {
@@ -227,25 +226,25 @@
     min-width: 0;
     padding: 6px 0 6px 10px;
   }
-  input { width: 15px; height: 15px; accent-color: var(--primary); }
+  input { width: 15px; height: 15px; accent-color: var(--tide); }
   label :global(.mark) { margin-left: 12px; margin-right: 2px; }
   .name { padding: 0 6px 0 20px; font-weight: 500; }
   .status { gap: 6px; color: var(--t3); font-size: 12px; }
   .status::before { content: ""; height: 6px; width: 6px; border-radius: 50%; background: var(--scope-sub); }
   .status.running { color: var(--t2); }
-  .status.running::before { background: var(--ch-plus); }
+  .status.running::before { background: var(--tide); }
   .tokens { color: var(--t2); }
   .only { width: 48px; min-height: 26px; margin: 0 4px 0 14px; padding: 0; font-size: 12px; }
-  .row:hover .only, .only:focus-visible { color: var(--primary); }
+  .row:hover .only, .only:focus-visible { color: var(--tide); }
   summary { padding: 10px; gap: 6px; list-style: none; color: var(--t2); }
   summary::-webkit-details-marker { display: none; }
-  summary span { margin-left: auto; color: var(--primary); font-size: 12px; }
+  summary span { margin-left: auto; color: var(--tide); font-size: 12px; }
   .empty { text-align: center; padding: 20px; }
-  .error, .invalid { color: var(--ch-minus); }
+  .error, .invalid { color: var(--tide-danger); }
   .error { padding: 8px 22px; max-height: 78px; overflow-y: auto; }
   footer { gap: 9px; padding: 10px 17px; border-top: 1px solid var(--border); }
   footer p { margin-right: auto; }
   footer button { min-width: 72px; }
-  .save { color: var(--tide-on); background: var(--primary); }
-  .save:enabled:hover { color: var(--tide-on); background: color-mix(in srgb, var(--primary) 88%, var(--t1)); }
+  .save { color: var(--tide-on); background: var(--tide); }
+  .save:enabled:hover { color: var(--tide-on); background: color-mix(in srgb, var(--tide) 88%, var(--t1)); }
 </style>

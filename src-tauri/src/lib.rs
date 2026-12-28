@@ -344,6 +344,7 @@ pub fn run() {
             commands::snapshot,
             commands::history,
             commands::desktop_usage,
+            commands::history_models,
             commands::ball_summary,
             show_main_window,
             close_main_window,

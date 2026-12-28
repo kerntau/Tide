@@ -3,12 +3,12 @@
   import Icon from "./Icon.svelte";
 
   // 图表的提示框不接收指针事件，保留同样的视觉提示，点击由图表负责。
-  let { scope = "", onclick }: { scope?: string; onclick?: () => void } = $props();
-  let label = $derived([msg("查看请求"), scope].filter(Boolean).join(" · "));
+  let { scope = "", text = msg("查看请求"), onclick }: { scope?: string; text?: string; onclick?: () => void } = $props();
+  let label = $derived([text, scope].filter(Boolean).join(" · "));
 </script>
 
 {#snippet content()}
-  {msg("查看请求")}<Icon name="arrow" size={14} />
+  {text}<Icon name="arrow" size={14} />
 {/snippet}
 {#if onclick}
   <button type="button" class="requests-link" aria-label={label} title={label} {onclick}>{@render content()}</button>

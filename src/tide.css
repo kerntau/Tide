@@ -3,6 +3,9 @@
   --tide: light-dark(#2764b7, #91beff);
   --tide-on: light-dark(#fff, #131316);
   --tide-soft: light-dark(#e5eefc, #203451);
+  /* 操作、选中态和单指标趋势固定用 Tide 蓝，异常颜色不参与等级映射。 */
+  --tide-warning: light-dark(#905907, #ecb76a);
+  --tide-danger: light-dark(#b43236, #ff9698);
   --tide-ink: light-dark(#191e2a, #eff1f6);
   --tide-secondary: light-dark(#4d5869, #bdc5d2);
   --tide-muted: light-dark(#626d7f, #a3aec0);
@@ -11,6 +14,12 @@
   --tide-rail: light-dark(#fafbfc, #17191e);
   --tide-well: light-dark(#eff1f4, #262a32);
   --tide-line: light-dark(#13233f1a, #d9e6ff1c);
+  /* 同一项用量在总览、会话卡片和明细中使用同一颜色。 */
+  --tide-input: var(--tide);
+  --tide-output: light-dark(#53617f, #c4d3ed);
+  --tide-cache-read: light-dark(#2d717b, #76c5c7);
+  --tide-cache-write: light-dark(#94a4ba, #899bb9);
+  --tide-session: light-dark(#667b99, #aabed9);
   --tide-shadow: 0 1px 2px #101c3006, 0 2px 7px #101c3002;
   --tide-overlay: 0 16px 60px #060f2129, 0 2px 12px #060f2114;
   --tide-radius: 11px;
@@ -18,7 +27,7 @@
   --tide-font: "Segoe UI Variable Text", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
 }
 
-/* Agent 标识、实时曲线、分时柱和单来源热力图使用同一组明暗主题色。 */
+/* 来源色只标识 Agent 及对比序列，切换来源时不改变按钮与热力图的含义。 */
 :root {
   --tide-agent-claude-code: light-dark(#bf591f, #f7a265);
   --tide-agent-claude-desktop: light-dark(#c84f4a, #fc8f81);

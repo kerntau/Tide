@@ -1,5 +1,8 @@
 <script lang="ts">
-  import { localModelLabel, msg } from "../i18n/desktop.js";
+  import { invoke } from "@tauri-apps/api/core";
+  import DateRangePicker from "../components/DateRangePicker.svelte";
+  import type { TimeWindow } from "../components/timeWindow.js";
+  import { localModelLabel, localNotice, msg } from "../i18n/desktop.js";
   import Mark from "./Mark.svelte";
   import Icon from "./Icon.svelte";
   import { modelColor } from "../utils/format";
@@ -10,7 +13,7 @@
   } from "./types";
 
   type Range = "hour" | "today" | "all";
-  let { snapshot, agents, currency, selected, splitProviders, openModel, range = $bindable() }: {
+  let { snapshot, agents, currency, selected, splitProviders, openModel, historyWindow = $bindable(), range = $bindable() }: {
     snapshot: Snapshot;
     agents: AgentSnapshot[];
     currency: Currency;
@@ -18,7 +21,22 @@
     splitProviders: boolean;
     openModel: (model: string, provider?: string | null, agent?: string) => void;
     range: Range;
+    historyWindow: TimeWindow | null;
   } = $props();
+
+  const today = $derived(new Date(snapshot.now * 1000).toLocaleDateString("sv-SE"));
+  const revision = $derived(snapshot.history_count);
+  let result = $state.raw<ModelUsage[] | null>(null);
+  let error = $state("");
+  $effect(() => {
+    if (!historyWindow) { result = null; return; }
+    let cancelled = false;
+    error = "";
+    void invoke<ModelUsage[]>("history_models", { timeWindow: historyWindow, agent: selected, splitProviders, historyCount: revision })
+      .then(rows => { if (!cancelled) result = rows; })
+      .catch(cause => { if (!cancelled) { error = localNotice(String(cause)); result = []; } });
+    return () => { cancelled = true; };
+  });
 
   const ranges = $derived([["hour", msg("近 1 小时")], ["today", msg("今日")], ["all", msg("全部")]] as const);
   const columns = $derived([
@@ -53,7 +71,7 @@
   // 原始汇总中的来源覆盖全部历史。缩短时段后只保留在该时段有用量的 Agent。
   let contributors = $derived.by(() => {
     const byGroup = new Map<string, string[]>();
-    if (!grouped) return byGroup;
+    if (!grouped || historyWindow) return byGroup;
     for (const agent of agents) {
       for (const item of agent.models) {
         if (!item[range].messages && !totalTokens(item[range])) continue;
@@ -70,9 +88,10 @@
   let models = $derived.by(() => {
     const source = selected ? agents.find(agent => agent.id === selected) : snapshot;
     const term = search.trim().toLowerCase();
-    const list = (source?.models ?? [])
+    const field = historyWindow ? "all" : range;
+    const list = (historyWindow ? result ?? [] : source?.models ?? [])
       .map(item => ({
-        ...item, usage: item[range], key: groupId(item), value: metric(item[range], sort),
+        ...item, usage: item[field], key: groupId(item), value: metric(item[field], sort),
       }))
       .filter(item => item.usage.messages || totalTokens(item.usage))
       .filter(item => !term || [item.model, modelName(item.model), item.provider]
@@ -96,25 +115,29 @@
       <span>{splitProviders ? msg("{0} 个分组", models.length) : msg("{0} 个模型", models.length)} · {fmtCompact(total)}{msg(" Token")}</span>
     </div>
     <div class="controls">
-      <label>
-        <Icon name="search" size={14} />
+      <label class="search">
+        <Icon name="search" size={15} />
         <input type="search" placeholder={splitProviders ? msg("模型或供应商") : msg("搜索模型")} aria-label={msg("搜索历史模型")}
           bind:value={search} oninput={() => { if (table) table.scrollTop = 0; }} />
       </label>
-      <button class="more" aria-pressed={expanded} onclick={() => {
+      <button class="tool-button more" aria-pressed={expanded} onclick={() => {
         if (table) table.scrollLeft = 0;
         expanded = !expanded;
         if (!expanded) { sort = "total"; ascending = false; }
       }}>{expanded ? msg("精简列") : msg("全部列")}</button>
       <div class="seg" role="group" aria-label={msg("模型用量时间范围")}>
         {#each ranges as [value, text]}
-          <button class:on={range === value} aria-pressed={range === value}
-            onclick={() => { range = value; if (table) table.scrollTop = 0; }}>{text}</button>
+          <button class:on={!historyWindow && range === value} aria-pressed={!historyWindow && range === value}
+            onclick={() => { historyWindow = null; range = value; if (table) table.scrollTop = 0; }}>{text}</button>
         {/each}
       </div>
+      <DateRangePicker compact={!historyWindow} {today} daily={snapshot.daily} agent={selected}
+        value={historyWindow} onApply={window => { result = null; historyWindow = window; if (table) table.scrollTop = 0; }} />
     </div>
   </div>
-  {#if models.length}
+  {#if historyWindow && (!result || error)}
+    <div class="empty" role="status">{error || msg("正在统计用量…")}</div>
+  {:else if models.length}
     <div class="table-wrap" bind:this={table}>
       <table class:expanded>
         <thead>
@@ -135,7 +158,7 @@
           {#each models as item (item.key)}
             {@const count = totalTokens(item.usage)}
             {@const share = total ? count / total : 0}
-            {@const sources = contributors.get(item.key) ?? []}
+            {@const sources = historyWindow ? item.agents : contributors.get(item.key) ?? []}
             <tr>
               <td>
                 <div class="model-name" title={localModelLabel(item.model) + msg(" · 用量占比 ") + fmtPercent(share, 2)}>
@@ -164,7 +187,7 @@
               {#each columns as [key]}
                 {@const value = metric(item.usage, key)}
                 <td class="num" data-key={key} class:unknown={value == null}
-                  title={key === "cost" ? msg("按已知官方单价估算") : key === "hit" || value == null ? undefined : fmtInt(value)}>
+                  title={key === "cost" ? msg("按公开单价或参考价估算，可在请求明细查看依据。") : key === "hit" || value == null ? undefined : fmtInt(value)}>
                   {#if key === "hit"}{hitRate(item.usage)}
                   {:else if key === "cost"}{value == null ? msg("未计价") : fmtCost(value, currency)}
                   {:else if key === "total"}<b>{fmtCompact(count)}</b>
@@ -180,19 +203,17 @@
     <div class="empty">
       <b>{!snapshot.backfill.done ? msg("正在读取历史会话…") : search ? msg("没有匹配的模型") : msg("此时段暂无模型用量")}</b>
       {#if search}<button class="session-link" onclick={() => search = ""}>{msg("清除搜索")}</button>
-      {:else if range !== "all"}<button class="session-link" onclick={() => range = "all"}>{msg("查看全部时段")}</button>{/if}
+      {:else if historyWindow || range !== "all"}<button class="session-link" onclick={() => { historyWindow = null; range = "all"; }}>{msg("查看全部时段")}</button>{/if}
     </div>
   {/if}
 </section>
 
 <style>
-  .heading, .controls, label, .sources, .sources button { display: flex; align-items: center; gap: 10px; }
-  .heading span, .more, label { font-size: 12px; color: var(--muted); }
-  label, .more { gap: 6px; height: 29px; border: var(--hairline); border-radius: var(--tabbar-radius); padding: 0 8px; }
-  label:focus-within { border-color: var(--tide); }
-  label input { width: 124px; border: none; font: inherit; background: transparent; color: var(--ink); }
+  .controls, .sources, .sources button { display: flex; align-items: center; gap: 10px; }
+  .controls { flex-wrap: wrap; justify-content: flex-end; }
+  .history-models .panel-head { flex-wrap: wrap; }
+  .search { width: 164px; }
   .more { display: none; }
-  .more:hover, .more[aria-pressed="true"] { color: var(--accent); background: var(--soft); }
   .sort { display: inline-flex; align-items: center; gap: 3px; }
   .sort:hover, .sort.current { color: var(--accent); }
   .sort.current { font-weight: 600; }
@@ -217,8 +238,7 @@
   }
   @container monitor (max-width: 910px) {
     .controls { gap: 6px; }
-    .heading { display: grid; gap: 1px; }
-    label input { width: 90px; }
+    .search { width: 126px; }
     .history-models :is(th,td) { font-size: 12px; }
     table:not(.expanded) [data-key="messages"], table:not(.expanded) [data-key="cache_read"] { display: none; }
     .sources { max-width: 65px; }

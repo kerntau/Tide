@@ -1,6 +1,6 @@
 <script lang="ts">
   import { localNotice, msg } from "../i18n/desktop.js";
-  import { activeOffset, activePeriod, activeProvider, chartMetric, chartSegmentMode } from "../stores/usage.js";
+  import { activeOffset, activePeriod, activeProvider, customWindow, chartMetric, chartSegmentMode } from "../stores/usage.js";
   import { invoke } from "@tauri-apps/api/core";
   import { onDestroy, untrack } from "svelte";
   import { tr } from "../i18n/index.js";
@@ -34,7 +34,7 @@
   });
 
   let error = $state("");
-  let rangeKey = $derived([$activeProvider, $activePeriod, $activeOffset].join(":"));
+  let rangeKey = $derived([$activeProvider, $activePeriod, $activeOffset, $customWindow].join(":"));
   let includeProjects = $derived($chartSegmentMode === "project");
   let selection = $derived([rangeKey, splitProviders, includeProjects].join(":"));
   let result = $state.raw<{ key: string; range: string; data: UsagePayload } | null>(null);
@@ -42,10 +42,10 @@
   let data = $derived(result?.range === rangeKey && !error ? result.data : null);
   // 用同一周期的四项互斥用量计算占比，推理用量已包含在输出中。
   let distribution = $derived(data ? [
-    { label: msg("新输入"), value: data.input_tokens, color: "var(--input)" },
-    { label: msg("输出"), value: data.output_tokens, color: "var(--output)" },
-    { label: msg("缓存读取"), value: data.cache_read_tokens, color: "var(--read)" },
-    { label: msg("缓存写入"), value: data.cache_write_5m_tokens + data.cache_write_1h_tokens, color: "var(--write)" },
+    { label: msg("新输入"), value: data.input_tokens, color: "var(--tide-input)" },
+    { label: msg("输出"), value: data.output_tokens, color: "var(--tide-output)" },
+    { label: msg("缓存读取"), value: data.cache_read_tokens, color: "var(--tide-cache-read)" },
+    { label: msg("缓存写入"), value: data.cache_write_5m_tokens + data.cache_write_1h_tokens, color: "var(--tide-cache-write)" },
   ] : []);
   let sum = $derived(distribution.reduce((total, item) => total + item.value, 0));
   let loading = $state(false);
@@ -77,7 +77,7 @@
   }
 
   function inspectBucket(key: string) {
-    const bounds = data?.request_window && chartRequestWindow(key, data.request_window);
+    const bounds = data?.request_window && chartRequestWindow(key, data.request_window, data.bucket_minutes);
     if (!bounds) return;
     const [since, until] = bounds;
     openWindow({ since, until, agent: $activeProvider === "all" ? "" : $activeProvider, bucket: key });
@@ -93,7 +93,7 @@
   // 日历周期按小时推进，滚动五小时还需在旧请求移出时刷新。
   let refreshKey = $derived([
     selection, snapshot.history_count, snapshot.backfill.done,
-    Math.floor(snapshot.now / ($activePeriod === "5h" ? 60 : 3600)),
+    Math.floor(snapshot.now / ($customWindow || $activePeriod === "5h" ? 60 : 3600)),
   ].join(":"));
 
   $effect(() => {
@@ -124,6 +124,7 @@
           splitProviders,
           period: $activePeriod,
           offset: $activeOffset,
+          timeWindow: $customWindow,
         });
         if (key === selection && !stopped) result = { key, range: rangeKey, data: payload };
       } catch (cause) {
@@ -134,6 +135,7 @@
   }
 
   function changePeriod(period: UsagePeriod, offset = 0) {
+    $customWindow = null;
     $activePeriod = period;
     $activeOffset = offset;
   }
@@ -163,16 +165,16 @@
 
 <section class="usage-dashboard" data-agent={$activeProvider} aria-label={msg("用量看板")}>
   <div class="period" aria-busy={loading}>
-    <TimeTabs active={$activePeriod} onChange={changePeriod} />
+    <TimeTabs active={$customWindow ? null : $activePeriod} onChange={changePeriod} />
     {#if data}
       {@const range = $activePeriod === "5h" ? data.request_window : null}
       <DateNav
         periodLabel={range ? windowFormat.formatRange(range[0] * 1000, range[1] * 1000) : formatPeriodLabel(data, $tr)}
         hasEarlierData={data.has_earlier_data}
-        isAtPresent={$activeOffset === 0}
-        onBack={() => $activeOffset--}
-        onForward={() => $activeOffset++}
-        onReset={() => { $activeOffset = 0; }}
+        preset={data.period_range}
+        agent={$activeProvider}
+        {today}
+        daily={snapshot.daily}
       />
     {/if}
   </div>
@@ -186,13 +188,18 @@
   {#if data}
     {#key currency}
       {#if data.total_tokens || data.total_cost}
-        <MetricsRow {data} />
+        <MetricsRow {data} inspectCost={issue => {
+          if (!data?.request_window) return;
+          const [since, until] = data.request_window;
+          openWindow({ since, until, agent: $activeProvider === "all" ? "" : $activeProvider, issue, bucket: "period" });
+        }} />
         <section class="reports" bind:clientHeight={reportHeight} bind:clientWidth={reportWidth} aria-label={msg("用量分析")} aria-busy={loading}>
           <div class="plot">
             <Chart
               bind:highlightedKey
               {inspectBucket}
               buckets={data.chart_buckets}
+              minutes={data.bucket_minutes}
               dataKey={result?.key ?? selection}
               projectBuckets={data.project_chart_buckets}
               projectAvailable={data.project_available}
@@ -206,11 +213,10 @@
                     {byAgent} {openGroup}
                     {expandFirst}
                     modelHints={snapshot.model_hints}
-                    totalTokens={data.total_tokens}
+                    {currency}
                     {openSession}
                     projectStats={byProject ? data.project_stats : null}
                     projectBuckets={data.project_chart_buckets}
-                    subagentStats={data.subagent_stats}
                   />
                   {#if docked}{@render composition()}{/if}
                 </div>
@@ -253,7 +259,6 @@
 
 <style>
   .usage-dashboard {
-    --accent: var(--agent-color, var(--tide));
     --dashboard-gap: clamp(8px, 1.25vh, 14px);
     container-type: inline-size;
     display: flex;
@@ -269,6 +274,12 @@
     outline-offset: -2px;
   }
   .period { min-height: 32px; }
+  @container (max-width: 775px) {
+    .period { gap: 5px; }
+    .period :global(.tabs) { width: auto; flex: 1 1 336px; }
+    .period :global(.tabs button) { font-size: 12px; padding: 0 3px; }
+    .period :global(.date-nav) { max-width: 100%; margin-left: auto; }
+  }
   .period, .error {
     display: flex;
     align-items: center;
@@ -293,10 +304,6 @@
     grid-template-columns: minmax(0, 1fr);
   }
   .composition {
-    --input: light-dark(#4484c9, #79afe9);
-    --output: light-dark(#e39659, #efb67d);
-    --read: light-dark(#7888b2, #93a5d0);
-    --write: light-dark(#5caaa5, #6dc6ba);
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
@@ -418,7 +425,7 @@
   .no-usage time { color: var(--t1); font-weight: 500; margin-right: auto; }
   .pending span { animation: fadeIn var(--t-normal) var(--ease-out) 120ms backwards; }
   @keyframes fadeIn { from { opacity: 0; } }
-  .error { color: var(--ch-minus); }
+  .error { color: var(--tide-danger); }
   .error button {
     border: 1px solid var(--border);
     background: var(--surface);

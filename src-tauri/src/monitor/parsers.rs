@@ -208,6 +208,7 @@ pub struct Telemetry {
     pub(crate) long_write: u64,
     pub(crate) service: Service,
     pub(crate) price_issue: Option<PriceIssue>,
+    pub(crate) reference_model: Option<String>,
     pub(crate) rate: Option<super::pricing::Rate>,
     pub(crate) request: Metadata,
     /// 客户端提供的可读名称（含推理档位）和本次请求的上下文估计。

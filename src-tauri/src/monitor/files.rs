@@ -248,7 +248,7 @@ fn read_session(kind: AgentKind, path: &Path, state: &mut FileState, now: i64) -
     if (state.size, state.modified) == (size, modified) {
         return Vec::new();
     }
-    let (entries, _, _, opened) = match kind {
+    let (entries, _, opened) = match kind {
         AgentKind::Cursor => cursor_parser::parse_cursor_session_file(path),
         AgentKind::Gemini => gemini_parser::parse_gemini_session_file(path),
         AgentKind::Kimi => kimi_parser::parse_kimi_session_file(path),
@@ -274,7 +274,7 @@ fn read_session(kind: AgentKind, path: &Path, state: &mut FileState, now: i64) -
                 ts: entry.timestamp.timestamp(),
                 agent: kind,
                 session_id: session_id.clone(),
-                model: entry.model.to_string(),
+                model: entry.model,
                 project: None,
                 usage: crate::monitor::Usage {
                     input: entry.input_tokens,

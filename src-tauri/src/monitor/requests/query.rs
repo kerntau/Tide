@@ -55,6 +55,7 @@ pub(crate) struct Issues {
     limited: usize,
     timeout: usize,
     unpriced: usize,
+    reference: usize,
 }
 
 #[derive(Default, Clone, Serialize)]
@@ -279,6 +280,7 @@ impl Issues {
         self.retry += usize::from(retry);
         self.timeout += usize::from(timeout);
         self.unpriced += usize::from(unpriced);
+        self.reference += usize::from(row.reference_model.is_some());
         match issue {
             "failed" => failed,
             "retry" => retry,
@@ -286,6 +288,7 @@ impl Issues {
             "limited" => limited,
             "timeout" => timeout,
             "unpriced" => unpriced,
+            "reference" => row.reference_model.is_some(),
             _ => true,
         }
     }

@@ -1,5 +1,5 @@
 //! 2026-12-27 核对的官方 API 文本单价（每百万 Token）。金额统一以美元聚合。
-//! 不接受客户端估价、渠道倍率或同系列兜底。缺少型号时仍计用量，不推测价格。
+//! 正式报价与缺失型号或档位时的参考估算分开标记，不重写响应型号。
 
 use super::Usage;
 use chrono::{Datelike, Timelike, Utc};
@@ -53,6 +53,18 @@ pub(crate) enum PriceIssue {
     Service,
 }
 
+/// 价格依据与原始响应身份分开保存，参考估算不能成为下一条响应的证据。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Reference {
+    Alias,
+    Family,
+    Agent,
+    Baseline,
+    Standard,
+    Short,
+}
+
 /// 保留命中的原币单价，供请求详情解释费用。写入量已从普通输入中分离。
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub(crate) struct Rate {
@@ -65,20 +77,26 @@ pub(crate) struct Rate {
     service: Service,
     tier: Tier,
     threshold: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reference: Option<Reference>,
 }
 
 impl Rate {
     /// 按服务和计费档位合并金额，带阈值的短上下文与普通标准价分开显示。
-    pub(super) fn band_key(self) -> (u8, u8, bool) {
+    pub(super) fn band_key(self) -> (u8, u8, bool, Option<Reference>) {
         (
             self.tier as u8,
             self.service as u8,
             self.tier == Tier::Standard && self.threshold.is_some(),
+            self.reference,
         )
     }
 
     /// 搜索沿用原始计费档位，避免切换语言改变结果或将高峰误匹配为空闲时段。
     pub(super) fn matches_band(self, term: &str) -> bool {
+        if self.reference.is_some() && "参考价 参考估算 reference estimate".contains(term) {
+            return true;
+        }
         let tier = match self.tier {
             Tier::Long => "长上下文 long context",
             Tier::Peak => "高峰时段 peak",
@@ -109,6 +127,7 @@ impl Rate {
             cny: false,
             service: Service::Standard,
             threshold: None,
+            reference: None,
             tier: Tier::Standard,
         }
     }
@@ -290,7 +309,7 @@ pub(super) fn quote(
         | "deepseek-v4-flash-vision-exp"
         | "deepseek-v4.1-flash"
         | "deepseek-v4.1-flash-1017"
-        | "deepseek-v4.1-flash-1214" => Rate::base(0.15, 0.60, 0.003),
+        | "deepseek-v4.1-flash-1214" => flash_rate(),
         "deepseek-v4-pro" | "deepseek-v4-pro-0813" => Rate::base(0.66, 1.98, 0.022),
         // https://www.minimax.io/blog/minimax-m31f 以及 https://www.minimax.io/blog/m4
         "minimax-m3.1-flash" => Rate::base(0.15, 0.6, 0.015),
@@ -369,6 +388,49 @@ pub(super) fn quote(
     };
     rate.service = service;
     Ok(rate.scale(multiplier, multiplier))
+}
+
+/// 价格未知时仍按原始用量分项估算。整轮摘要不套用单次请求的长上下文倍率。
+pub(super) fn reference_rate(
+    event: &super::parsers::Event,
+    alias: Option<&str>,
+    common: Option<&str>,
+) -> (Rate, String) {
+    let (model, reason) = match event.telemetry.price_issue {
+        Some(PriceIssue::Service) => (event.model.as_str(), Reference::Standard),
+        Some(PriceIssue::TurnLength) => (event.model.as_str(), Reference::Short),
+        _ if event.model == "qoder-deepseek" => ("deepseek-flash", Reference::Family),
+        _ => alias
+            .map(|id| (id, Reference::Alias))
+            .or_else(|| common.map(|id| (id, Reference::Agent)))
+            .unwrap_or(("deepseek-flash", Reference::Baseline)),
+    };
+    let standard = |usage: &Usage| {
+        quote(
+            model,
+            usage,
+            event.ts,
+            Service::Standard,
+            event.telemetry.turn_summary,
+        )
+    };
+    let result = match standard(&event.usage) {
+        Err(PriceIssue::TurnLength) => standard(&Usage::default()).map(|mut rate| {
+            rate.threshold = None;
+            rate
+        }),
+        result => result,
+    };
+    let (mut rate, model, source) = match result {
+        Ok(rate) => (rate, model, reason),
+        Err(_) => (flash_rate(), "deepseek-flash", Reference::Baseline),
+    };
+    rate.reference = Some(source);
+    (rate, model.to_owned())
+}
+
+fn flash_rate() -> Rate {
+    Rate::base(0.15, 0.60, 0.003)
 }
 
 #[cfg(test)]

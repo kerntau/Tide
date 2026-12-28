@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ToolbarChoice from "../components/ToolbarChoice.svelte";
   import { msg } from "../i18n/desktop.js";
   import AgentCard from "./AgentCard.svelte";
   import { liveAgents } from "./agentOverview";
@@ -51,7 +52,7 @@
   </div>
   <div title={msg("缓存读取量除以新输入、缓存读取与缓存写入之和")}>
     <span>{msg("缓存命中率")}</span>
-    <strong class={{ green: usage.cache_read > 0 }}>{hitRate(usage)}</strong>
+    <strong class:cache-hit={usage.cache_read > 0}>{hitRate(usage)}</strong>
     <p>{msg("近 60 秒读取")} {formatCompact(usage.cache_read)}</p>
   </div>
   <div title={msg("近 60 秒共 ") + fmtInt(totalTokens(usage)) + msg(" Token，包含缓存读写")}>
@@ -70,12 +71,11 @@
   {#if cards.length}
     <div class="tools">
       {#if allCards.length > 1}
-        <select aria-label={msg("聚焦运行中的 Agent")} value={focused?.agent.id ?? ""} onchange={event => focus = event.currentTarget.value}>
-          <option value="">{msg("全部运行中的 Agent")}</option>
-          {#each allCards as item (item.agent.id)}
-            <option value={item.agent.id}>{item.agent.name} · {msg("{0} 个活跃会话", item.agent.sessions)}</option>
-          {/each}
-        </select>
+        <ToolbarChoice id="active-agent" filter="agent" title={msg("聚焦运行中的 Agent")} value={focused?.agent.id ?? ""}
+          options={[{ id: "", label: msg("全部运行中的 Agent") }, ...allCards.map(({ agent }) => ({
+            id: agent.id, label: agent.name + " · " + msg("{0} 个活跃会话", agent.sessions),
+          }))]}
+          onSelect={id => focus = id} />
       {:else}<h2>{msg("会话动态")}</h2>{/if}
       <div class="seg" role="group" aria-label={msg("趋势时间范围")}>
         {#each [1, 5, 15, 60] as value}

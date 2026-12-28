@@ -100,15 +100,15 @@
       </defs>
       <polygon points={left + ',' + bottom + ' ' + line + ' ' + right + ',' + bottom} fill={"url(#" + fillId + ")"} />
       <polyline points={line} stroke="var(--accent)" />
-      <path d={cacheLine} stroke="var(--green)" />
+      <path d={cacheLine} stroke="var(--tide-cache-read)" stroke-dasharray="4 3" />
       {#each cachePoints as point}
-        <circle cx={point.x} cy={point.cacheY} r="2.6" fill="var(--green)" />
+        <circle cx={point.x} cy={point.cacheY} r="2.6" fill="var(--tide-cache-read)" />
       {/each}
       {#if current}
         <line x1={current.x} x2={current.x} y1={top} y2={bottom} stroke="var(--muted)" stroke-dasharray="4 3" />
         <circle cx={current.x} cy={current.y} r="4" stroke="var(--paper)" stroke-width="1.5" fill="var(--accent)" />
         {#if current.cacheY != null}
-          <circle cx={current.x} cy={current.cacheY} r="4" stroke="var(--paper)" stroke-width="1.5" fill="var(--green)" />
+          <circle cx={current.x} cy={current.cacheY} r="4" stroke="var(--paper)" stroke-width="1.5" fill="var(--tide-cache-read)" />
         {/if}
       {/if}
     {:else}
@@ -143,7 +143,7 @@
   .legend { gap: 14px; font-size: 12px; flex-wrap: wrap }
   .legend span { gap: 6px }
   .legend span::before { content: ''; width: 15px; height: 3px; border-radius: 4px; background: var(--accent) }
-  .legend .hit::before { background: var(--green) }
+  .legend .hit::before { background: repeating-linear-gradient(90deg, var(--tide-cache-read) 0 4px, transparent 4px 6px) }
   small { color: var(--muted) }
   .legend > small { margin-left: auto }
   .plot { flex: 1 0 0; position: relative; width: 100%; min-height: clamp(116px, 100vh - 480px, 166px); }

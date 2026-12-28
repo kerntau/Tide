@@ -159,9 +159,11 @@ export type RequestRow = {
     long_write: number;
     cny: boolean;
     service: "standard" | "fast" | "priority" | "ultrafast" | "batch" | "flex";
+    reference?: "alias" | "agent" | "baseline" | "family" | "standard" | "short";
     threshold: number | null;
     tier: "standard" | "long" | "peak" | "off_peak";
   };
+  reference_model?: string;
   price_issue?: "unknown_model" | "turn_length" | "service";
   day: string;
   turn_summary?: boolean;
@@ -202,7 +204,7 @@ export type HistoryPage = {
   rows: RequestRow[];
   agents: string[];
   models: string[];
-  issues: Record<"failed" | "retry" | "timeout" | "limited" | "slow" | "unpriced", number>;
+  issues: Record<"failed" | "retry" | "timeout" | "limited" | "slow" | "unpriced" | "reference", number>;
   trace: { time: number; count: number; index: number; tokens: number; errors: number; slow: number }[];
   totals: {
     total: number; input: number; read: number; output: number;
@@ -214,6 +216,7 @@ export type HistoryPage = {
 
 export type DailyUsage = {
   day: string;
+  records: number;
   agent: string;
   sessions: number;
   usage: Usage;

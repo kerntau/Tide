@@ -7,12 +7,13 @@
   import { effortHint, effortLabel } from "./requestLog";
 
   let { value, compact = false }: { value?: string | null; compact?: boolean } = $props();
+  const fillId = $props.id();
   const mode = $derived(value?.trim().toLowerCase() ?? "");
   const level = $derived(steps.indexOf(mode) + 1);
 </script>
 
 {#if mode}
-  <span class="effort-badge" class:compact class:fixed={level > 0} data-mode={mode}
+  <span class="effort-badge" class:compact data-mode={mode}
     title={effortHint(value)}>
     {#if mode === "persistent"}
       <svg class="loop" viewBox="0 0 20 16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true">
@@ -20,9 +21,17 @@
         <path d="M16.9 10.9C19.2 8.5 17.8 4.2 14.8 4.2 11.1 4.2 8.9 11.8 5.2 11.8 2.2 11.8.8 7.5 3.1 5.1" />
       </svg>
     {:else if level}
-      <svg viewBox="0 0 17 14" fill="currentColor" aria-hidden="true">
+      <svg class="bars" viewBox="0 0 18 14" aria-hidden="true">
+        <defs>
+          <linearGradient id={fillId} x1="0" x2="0" y1="0" y2="1">
+            <stop stop-color="var(--bar-top)" />
+            <stop offset="1" stop-color="var(--bar-base)" />
+          </linearGradient>
+        </defs>
         {#each steps as _, i}
-          <rect x={i * 3.5} y={9.5 - i * 2} width="2.5" height={3 + i * 2} rx="1.15" opacity={i < level ? 1 : .2} />
+          {@const height = 3 + i * 2.4}
+          <rect x={.6 + i * 3.6} y={13.3 - height} width="2.5" {height} rx="1.25"
+            class:lit={i < level} style:--i={i} fill={i < level ? "url(#" + fillId + ")" : "currentColor"} />
         {/each}
       </svg>
     {:else if mode === "adaptive" || mode === "ultra"}
@@ -38,32 +47,50 @@
 
 <style>
   .effort-badge {
-    --tone: light-dark(#605773, #d5c8ef);
+    --bar-top: light-dark(#646875, #f1f3f7);
+    --bar-base: light-dark(#343844, #b3b9c4);
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    justify-content: center;
+    gap: 5px;
     max-width: 100%;
     min-width: 0;
     height: 20px;
-    padding-inline: 6px;
+    padding-inline: 7px;
     border-radius: 6px;
     vertical-align: middle;
-    color: var(--tone);
-    background: color-mix(in srgb, var(--tone) 9%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 8%, transparent);
-    font-size: 11px;
-    line-height: 1;
-    font-weight: 550;
+    color: light-dark(#343842, #e9ecf2);
+    background:
+      radial-gradient(ellipse 69% 122% at 11% 3%, light-dark(#e8ebef, #3a3e49), transparent 94%),
+      linear-gradient(154deg, light-dark(#eff0f3, #30343d) 10%, light-dark(#eef0f3, #2c3038) 92%);
+    font: 550 11.5px/14px var(--tide-font);
+    text-rendering: optimizeLegibility;
     white-space: nowrap;
   }
   .effort-badge > span { overflow: hidden; text-overflow: ellipsis; }
-  .effort-badge[data-mode="persistent"] { --tone: light-dark(#705397, #d9bffa); }
-  .effort-badge.fixed { --tone: light-dark(#376860, #99d8c9); }
-  .effort-badge[data-mode="max"], .effort-badge[data-mode="ultra"] { --tone: light-dark(#945720, #f6c08c); }
-  svg { display: block; width: 14px; height: 13px; flex: none; }
+  .effort-badge:lang(zh):not([data-mode="ultra"]) > span {
+    font-family: "Microsoft YaHei UI", "PingFang SC", sans-serif;
+    font-weight: 500;
+    letter-spacing: .018em;
+    -webkit-text-stroke: .17px currentColor;
+  }
+  svg { display: block; flex: none; width: 14px; height: 13px; color: var(--bar-base); }
+  .bars { width: 15px; height: 12px; color: light-dark(#c9cdd4, #575d69); overflow: visible; }
   .loop { width: 16px; height: 14px; }
-  .effort-badge.compact { height: 17px; font-size: 10px; gap: 3px; border-radius: 5px; padding-inline: 4px; flex: none; max-width: 100%; }
-  .compact svg { width: 13px; height: 12px; }
-  .compact .loop { width: 15px; }
+  .compact { height: 17px; font-size: 10.5px; line-height: 13px; gap: 3px; border-radius: 5px; padding-inline: 5px; flex: none; }
+  .compact:lang(zh):not([data-mode="ultra"]) > span { padding-top: .5px; }
+  .compact svg { width: 12px; height: 11px; }
+  .compact .bars { width: 13px; }
+  .compact .loop { width: 14px; height: 12px; }
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .effort-badge:hover .lit {
+      transform-box: fill-box;
+      transform-origin: bottom;
+      animation: ripple 300ms cubic-bezier(.25, .65, .35, 1) calc(var(--i) * 32ms);
+    }
+    @keyframes ripple {
+      42% { transform: scaleY(1.16); filter: brightness(1.17); }
+    }
+  }
   .unknown { color: var(--t3, inherit); }
 </style>

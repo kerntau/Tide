@@ -174,7 +174,7 @@
           summary.turn_summary ? msg("最近轮次") : msg("最近请求"), priceBand(summary.rate),
           summary.last_cost != null && msg("约 ") + fmtCost(summary.last_cost, currency),
         ].filter(Boolean).join(" · "),
-        summary.price_issue && priceIssue(summary.price_issue),
+        !summary.rate?.reference && summary.price_issue && priceIssue(summary.price_issue),
         summary.rate?.threshold && priceRule(summary.rate, summary.last_input ?? 0, summary.turn_summary),
         summary.cache_hit_rate != null && msg("最近请求缓存命中 ") + percent(summary.cache_hit_rate),
         showInput && msg("未报告上下文上限，最近输入含缓存。"),
@@ -648,13 +648,12 @@
   :global(html[data-theme="light"]) { color-scheme: light; }
 
   .shell {
-    --text: light-dark(#242425, #f6f6f4);
-    --muted: light-dark(#626264, #c0c0c1);
+    --text: var(--tide-ink);
+    --muted: var(--tide-secondary);
     --edge: light-dark(#2b2a281f, #faf9f62b);
     --subtle: light-dark(#3938341c, #f8f8f721);
     --hover: light-dark(#fff, #343435);
-    --signal: light-dark(#525255, #d1d1d1);
-    --error: light-dark(#ad322c, #ffb0a7);
+    --signal: var(--tide-secondary);
     --background: light-dark(#fafaf9, #222223);
     --ease: cubic-bezier(.2, .76, .22, 1);
     /* 让网页自己绘制抗锯齿边缘，避开系统命中区域的硬裁切。 */
@@ -748,7 +747,7 @@
   }
 
   button:focus-visible {
-    outline: 2px solid var(--signal);
+    outline: 2px solid var(--tide);
     outline-offset: -2px;
   }
 
@@ -839,7 +838,7 @@
     transition: color 120ms ease;
   }
   .ball-unit.delta { color: var(--signal); font-size: 10px; font-weight: 600; }
-  .failed .ball-unit { color: var(--error); }
+  .failed .ball-unit { color: var(--tide-danger); }
 
   strong {
     font-size: 15px;

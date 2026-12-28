@@ -5,46 +5,39 @@
   import EffortBadge from "../monitor/EffortBadge.svelte";
   import PriceTier from "../monitor/PriceTier.svelte";
   import Mark from "../monitor/Mark.svelte";
-  import { agentName } from "../monitor/types";
+  import { agentName, type Currency } from "../monitor/types";
   import UsageBands from "./UsageBands.svelte";
   import { effortLabel, modelName, priceBand } from "../monitor/requestLog";
   import { modelColor, projectColor, formatCost, formatModelCost, formatTokens } from "../utils/format.js";
-  import { settings } from "../stores/settings.js";
   import { chartMetric } from "../stores/usage.js";
   import {
     type UsageGroup,
     type UsageVariant,
     isKeyInProjects,
     projectKey,
-    scopePercent,
     sessionTarget,
     sharePercent,
     shareLabel,
     sortProjects,
   } from "./breakdownMetric.js";
-  import type { ChartBucket, ProjectUsage, SessionUsage, SubagentStats } from "../types/index.js";
+  import type { ChartBucket, ProjectUsage, SessionUsage } from "../types/index.js";
 
   interface Props {
     models: UsageGroup[];
+    currency: Currency;
     expandFirst?: boolean;
     byAgent?: boolean;
     openGroup?: (row: UsageGroup, variant?: UsageVariant) => void;
     modelHints?: Record<string, string>;
     highlightedKey?: string;
-    totalTokens?: number;
-    subagentStats: SubagentStats | null;
     projectStats?: ProjectUsage[] | null;
     projectBuckets?: ChartBucket[] | null;
     openSession?: (id: string, agent: string) => void;
   }
   let openModel = $state<string | null>(null);
-  let { models, byAgent = false, expandFirst = false, openGroup, modelHints, highlightedKey = $bindable(""), totalTokens, subagentStats, projectStats, projectBuckets, openSession }: Props = $props();
+  let { models: rows, currency, byAgent = false, expandFirst = false, openGroup, modelHints, highlightedKey = $bindable(""), projectStats, projectBuckets, openSession }: Props = $props();
 
   let byTokens = $derived($chartMetric === "tokens");
-  let subagentTotalTokens = $derived(
-    subagentStats ? subagentStats.main.tokens + subagentStats.subagents.tokens : 0,
-  );
-
   let projects = $derived(projectStats ?? []);
   let projectKeys = $derived(new Set(projectBuckets?.flatMap((bucket) =>
     bucket.segments.map((segment) => segment.model_key),
@@ -90,9 +83,6 @@
     openProject = openProject === key ? null : key;
   }
 
-  const hiddenModels = $derived($settings.hiddenModels);
-  const rows = $derived(hiddenModels.length ? models.filter((m) => !hiddenModels.includes(m.model_key)) : models);
-
   let expandedKey = $derived(openModel ?? (expandFirst ? rows[0]?.model_key : ""));
   $effect(() => {
     void byAgent;
@@ -114,77 +104,9 @@
   }
 
   let modelsTotal = $derived(rows.reduce((sum, row) => sum + (byTokens ? row.tokens : row.cost), 0));
-
-  const scopes = ["main", "subagents"] as const;
-  let expandedScopes = $state({ main: false, subagents: false });
 </script>
 
 <div class="bd">
-  {#if subagentStats}
-    <div class="bd-sep">{$tr.breakdown.agents}</div>
-
-    {#each scopes as scope}
-      {@const stats = subagentStats[scope]}
-      {@const share = scopePercent(stats, $chartMetric, totalTokens, subagentTotalTokens)}
-      <button
-        class="agent-row"
-        class:open={expandedScopes[scope]}
-        aria-expanded={expandedScopes[scope]}
-        onclick={() => { expandedScopes[scope] = !expandedScopes[scope]; }}
-      >
-        <span class="ind"><span class="ind-shape"></span></span>
-        <span class="agent-bar" style:background={scope === "main" ? "var(--scope-main)" : "var(--scope-sub)"}></span>
-        <span class="agent-name">
-          {$tr.breakdown[scope]}
-          {#if scope === "subagents"}<span class="agent-meta">{stats.session_count}</span>{/if}
-        </span>
-        {#if stats.top_models.length}
-          <span class="agent-dots" class:hidden={expandedScopes[scope]}>
-            {#each stats.top_models as m}
-              <span class="agent-dot" style:background={modelColor(m.model_key)} title={m.display_name}></span>
-            {/each}
-          </span>
-        {/if}
-        <span class="agent-cost">{byTokens ? formatTokens(stats.tokens) : formatCost(stats.cost)}</span>
-        <span class="agent-pct">{share == null ? "—" : share.toFixed(0) + "%"}</span>
-      </button>
-      {#if expandedScopes[scope]}
-        <div class="sub-group">
-          <div class="sub-inner">
-            {#each stats.top_models as m}
-              <div class="sub-row">
-                <span class="sub-bar" style:background={modelColor(m.model_key)}></span>
-                <div class="sub-info">
-                  <div class="sub-name-row">
-                    <span class="sub-name">{m.display_name}</span>
-                    <span class="sub-cost">{formatModelCost(m.cost, m.pricing_available, m.model_key, $tr)}</span>
-                  </div>
-                  <div class="sub-tokens">
-                    <span>{$tr.breakdown.tokensIn(formatTokens(m.input_tokens))}</span>
-                    <span>{$tr.breakdown.tokensOut(formatTokens(m.output_tokens))}</span>
-                    {#if m.cache_read_tokens > 0}<span>{$tr.breakdown.tokensCache(formatTokens(m.cache_read_tokens))}</span>{/if}
-                  </div>
-                </div>
-              </div>
-            {/each}
-          </div>
-        </div>
-      {/if}
-    {/each}
-
-    <!-- Per-scope change attribution -->
-    {#if subagentStats.main.added_lines > 0 || subagentStats.main.removed_lines > 0 || subagentStats.subagents.added_lines > 0 || subagentStats.subagents.removed_lines > 0}
-      <div class="ch-row">
-        {#if subagentStats.main.added_lines > 0 || subagentStats.main.removed_lines > 0}
-          <div><span class="ch-scope">{$tr.breakdown.mainShort}</span> <span class="ch-plus">+{subagentStats.main.added_lines.toLocaleString()}</span>/<span class="ch-minus">&minus;{subagentStats.main.removed_lines.toLocaleString()}</span></div>
-        {/if}
-        {#if subagentStats.subagents.added_lines > 0 || subagentStats.subagents.removed_lines > 0}
-          <div><span class="ch-scope">{$tr.breakdown.subShort}</span> <span class="ch-plus">+{subagentStats.subagents.added_lines.toLocaleString()}</span>/<span class="ch-minus">&minus;{subagentStats.subagents.removed_lines.toLocaleString()}</span></div>
-        {/if}
-      </div>
-    {/if}
-  {/if}
-
   {#if visibleProjects.length > 0}
     <section class="projects" style:--row-count={visibleProjects.length}>
       <div class="bd-sep">
@@ -199,7 +121,7 @@
         {@const value = byTokens ? project.tokens : project.cost}
         {@const percent = sharePercent(value, projectsTotal)}
         <button
-          class="agent-row project-row"
+          class="project-row"
           class:by-tokens={byTokens}
           style:--series={projectColor(series)}
           class:open
@@ -294,14 +216,14 @@
             <small class="origin">{info.label}</small>
             <small class="dense">
               {#if info.top?.effort}<EffortBadge value={info.top.effort} compact />{/if}
-              <span>{info.tier}</span>
+              <span>{info.top?.rate ? info.tier : info.label}</span>
             </small>
           </span>
           <span class="effort-col">
             <EffortBadge value={info.top?.effort} />
-            <small class="dual">{info.tier}</small>
+            {#if info.top?.rate}<small class="dual">{info.tier}</small>{/if}
           </span>
-          <span class="tier-col"><PriceTier rate={info.top?.rate} /></span>
+          <span class="tier-col">{#if info.top?.rate}<PriceTier rate={info.top.rate} />{:else}—{/if}</span>
           <span class="model-cost" title={row.pricing_available === false ? msg("有未计价的用量，金额仅包含已知官方单价的部分") : msg("点击查看计费档位和单价")}>{row.pricing_available === false && !row.cost ? msg("未计价") : formatModelCost(row.cost, row.pricing_available, row.model_key, $tr)}</span>
           <span class="model-tokens" title={tokenText + msg(" Token")}>{formatTokens(row.tokens)}</span>
           <span class="model-ratio">{shareLabel(percent)}</span>
@@ -312,7 +234,7 @@
           {/if}
         </button>
         {#if active}
-          <UsageBands {row} {byAgent} {modelHints} {openGroup} />
+          <UsageBands {row} {currency} {byAgent} {modelHints} {openGroup} />
         {/if}
       {/each}
     </section>
@@ -373,18 +295,18 @@
     transition: transform var(--t-fast);
   }
   .open .chevron { transform: rotate(90deg); }
-  /* ── Agent rows ── */
-  .agent-row {
-    display: flex; align-items: center; width: 100%;
-    min-height: 34px; padding: 7px; gap: 9px;
-    border: none; background: none; border-radius: 6px; cursor: var(--cursor-action);
-    font: inherit; color: inherit; text-align: left;
-    transition: background var(--t-fast) ease;
-  }
-  .agent-row:hover, .agent-row.focused { background: var(--surface-2); }
-  .agent-bar { width: 2.5px; height: 14px; border-radius: 1.5px; flex-shrink: 0; }
-  .projects .project-row {
+  .project-row {
     display: grid;
+    align-items: center;
+    width: 100%;
+    padding: 7px;
+    border: none;
+    background: none;
+    cursor: var(--cursor-action);
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    transition: background var(--t-fast) ease;
     grid-column: 1 / -1;
     grid-template-columns: subgrid;
     gap: 5px 9px;
@@ -393,7 +315,7 @@
     border-radius: 0;
   }
   .project-row + .project-row { border-top: 1px solid var(--border-subtle); }
-  .project-row.open { background: var(--surface-2); }
+  .project-row:hover, .project-row.focused, .project-row.open { background: var(--surface-2); }
   .project-label { display: flex; min-width: 0; align-items: center; gap: 7px; }
   .project-meta {
     display: grid;
@@ -411,79 +333,6 @@
     grid-column: 1 / -1;
     grid-template-columns: subgrid;
   }
-  .agent-name {
-    font: 400 var(--fs-label)/1.2 var(--font-ui);
-    color: var(--t2); flex: 1; min-width: 0;
-  }
-  .agent-meta { margin-left: 4px; font: 400 var(--fs-fine)/1 var(--font-ui); color: var(--t4); font-variant-numeric: tabular-nums; }
-  .agent-cost { font: 500 var(--fs-label)/1.2 var(--font-ui); color: var(--t1); font-variant-numeric: tabular-nums; }
-  .agent-pct { font: 400 var(--fs-small)/1.2 var(--font-ui); color: var(--t3); min-width: 44px; text-align: right; font-variant-numeric: tabular-nums; }
-
-  /* ── Dot → line indicator ── */
-  .ind {
-    width: 12px; height: 14px; flex-shrink: 0;
-    display: flex; align-items: center; justify-content: center;
-  }
-  .ind-shape {
-    width: 4px; height: 4px;
-    background: var(--t4);
-    border-radius: 2px;
-    transition: width var(--t-normal) var(--ease-out),
-                height var(--t-normal) var(--ease-out),
-                border-radius var(--t-normal) var(--ease-out),
-                background var(--t-fast) ease;
-    opacity: 0.6;
-  }
-  .agent-row:hover .ind-shape { opacity: 1; }
-  .agent-row.open .ind-shape {
-    width: 1.5px; height: 12px;
-    border-radius: 1px;
-    opacity: 0.4;
-  }
-
-  /* ── Model dots (collapsed) ── */
-  .agent-dots {
-    display: flex; gap: 3px; margin-right: 4px;
-    transition: opacity var(--t-slow) ease, transform var(--t-slow) ease;
-  }
-  .agent-dots.hidden {
-    opacity: 0;
-    transform: scale(0.5);
-    pointer-events: none;
-  }
-  .agent-dot {
-    width: 5px; height: 5px; border-radius: 50%; flex-shrink: 0;
-    opacity: 0.8;
-    transition: opacity var(--t-fast) ease;
-  }
-  .agent-row:hover .agent-dot { opacity: 1; }
-
-  /* ── Expandable sections ── */
-  .sub-group {
-    overflow: hidden;
-  }
-  .sub-inner { min-height: 0; }
-
-  .sub-row {
-    display: flex; align-items: flex-start;
-    min-height: 22px; padding: 4px 7px 4px 24px; gap: 7px;
-    border-radius: 5px;
-    transition: background var(--t-fast) ease;
-  }
-  .sub-row:hover {
-    background: var(--surface-2);
-  }
-  .sub-bar { width: 2px; height: 10px; border-radius: 1px; flex-shrink: 0; margin-top: 2px; }
-  .sub-info { flex: 1; min-width: 0; }
-  .sub-name-row { display: flex; align-items: center; gap: 4px; }
-  .sub-name { font: 400 var(--fs-small)/1.2 var(--font-ui); color: var(--t3); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sub-cost { font: 400 var(--fs-small)/1.2 var(--font-ui); color: var(--t2); }
-  .sub-tokens {
-    display: flex; flex-wrap: wrap; gap: 2px 8px;
-    font: 400 var(--fs-fine)/1 var(--font-ui); color: var(--t4);
-    margin-top: 2px; font-variant-numeric: tabular-nums;
-  }
-
   .session-row {
     align-items: center;
     padding: 8px 7px; width: 100%; border: none; border-radius: 5px;
@@ -502,15 +351,6 @@
     background: transparent; border: 0; cursor: var(--cursor-action);
   }
   .sub-more:hover { text-decoration: underline; }
-
-  /* ── Change attribution ── */
-  .ch-row {
-    display: flex; gap: 16px; padding: 2px 9px 4px;
-    font: 400 var(--fs-fine)/1 var(--font-ui); color: var(--t4);
-  }
-  .ch-scope { color: var(--t4); }
-  .ch-plus { color: var(--ch-plus); }
-  .ch-minus { color: var(--ch-minus); }
 
   /* ── Model rows ── */
   .model-row {
@@ -592,7 +432,7 @@
     transform-origin: left;
     transition: transform var(--t-normal) var(--ease-out);
   }
-  .sub-group { animation: expandRows var(--t-fast) var(--ease-out); }
+  .sub-group { overflow: hidden; animation: expandRows var(--t-fast) var(--ease-out); }
   @keyframes expandRows { from { opacity: .5; transform: translateY(-3px); } }
   .model-name {
     font: 400 var(--fs-label)/1.2 var(--font-ui);

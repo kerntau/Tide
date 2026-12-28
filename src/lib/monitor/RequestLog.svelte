@@ -1,4 +1,8 @@
 <script lang="ts">
+  import DateRangePicker from "../components/DateRangePicker.svelte";
+  import { localWindow, windowLabel, type TimeWindow } from "../components/timeWindow.js";
+  import AgentFilter from "./AgentFilter.svelte";
+  import ToolbarChoice from "../components/ToolbarChoice.svelte";
   import PriceTier from "./PriceTier.svelte";
   import EffortBadge from "./EffortBadge.svelte";
   import { localNotice, msg } from "../i18n/desktop.js";
@@ -12,7 +16,7 @@
   import {
     REQUEST_LOG_COLUMNS, resolveRequestLogColumns, requestLogPinnedStart, setRequestLogColumn,
     TOGGLEABLE_REQUEST_LOG_COLUMNS, formatCompact, hitRate, failed, modelName,
-    statusText, requestModel, displayModel, modelWithoutEffort, effortLabel, providerName, modelRoute, feeLines, priceBand, priceRule, priceIssue, type RequestLogColumnId,
+    statusText, requestModel, displayModel, modelWithoutEffort, effortLabel, providerName, modelRoute, feeLines, priceBand, priceRule, priceIssue, referenceNote, type RequestLogColumnId,
   } from "./requestLog";
 
   let { snapshot: live, currency, visible, splitProviders }: {
@@ -33,6 +37,7 @@
     slow: msg("请求耗时至少 30 秒，含本地估算"),
     limited: msg("本地限流事件或 HTTP 429"),
     timeout: msg("本地超时事件或 HTTP 408、504"),
+    reference: msg("含参考价估算，点击费用查看依据"),
     unpriced: msg("已记录用量，暂未匹配到官方价格"),
   });
   const labels = $derived(Object.fromEntries(REQUEST_LOG_COLUMNS.map((column) => [column.id, msg(column.label)])));
@@ -44,7 +49,11 @@
   let interval = $state<RequestWindow | null>(null);
   const intervalLabel = $derived.by(() => {
     if (!interval) return "";
-    if (interval.bucket === "period") return msg("看板所选时段");
+    if (interval.bucket === "period" || interval.bucket === "custom") return windowLabel([interval.since, interval.until]);
+    if (interval.bucket === "week") {
+      return new Intl.DateTimeFormat(intlLocale(), { month: "short", day: "numeric" })
+        .formatRange(new Date(interval.since * 1000), new Date((interval.until - 1) * 1000));
+    }
     if (interval.bucket) {
       const date = new Date(interval.since * 1000);
       const month = interval.bucket.length === 7;
@@ -63,7 +72,7 @@
   let anchor = $state<number | null>(null);
   let search = $state("");
   const issues = $derived([
-    ["failed", msg("异常")], ["slow", msg("慢请求")], ["retry", msg("重试")], ["limited", msg("限流")], ["timeout", msg("超时")], ["unpriced", msg("未计价")],
+    ["failed", msg("异常")], ["slow", msg("慢请求")], ["retry", msg("重试")], ["limited", msg("限流")], ["timeout", msg("超时")], ["reference", msg("参考价")], ["unpriced", msg("未计价")],
   ] as const);
   $effect(() => {
     const value = filter.trim();
@@ -77,7 +86,7 @@
     if (!splitProviders && model.includes(" · ")) model = model.split(" · ")[0];
   });
   let range = $state("recent");
-  let date = $state("");
+  let picker: ReturnType<typeof DateRangePicker>;
   let exactSession = $state("");
   let pending = $state(false);
   let historyError = $state("");
@@ -109,6 +118,7 @@
   let selected = $state.raw<RequestRow | null>(null);
   let showFees = $state(false);
   function aliasHint(row: RequestRow) {
+    if (row.reference_model) return row.reference_model;
     if (!row.turn_summary || row.price_issue !== "unknown_model") return "";
     return snapshot.model_hints?.[requestModel(row)] ?? "";
   }
@@ -119,7 +129,7 @@
   let pinned = $derived(requestLogPinnedStart(columns));
   let agents = $derived([...new Set([...(result?.agents ?? []), agent])].filter(Boolean));
   let filtering = $derived(Boolean(filter || agent || issue || model || range !== "recent" || exactSession));
-  let scopeDay = $derived(range === "today" ? todayKey : range === "day" ? date : "");
+  let scopeDay = $derived(range === "today" ? todayKey : "");
   let useRecordedTime = $derived(Boolean(interval || scopeDay));
   // 相同查询在时钟跳动时不重发。时间窗、补写的计时和新增记录会单独使查询失效。
   let historyCount = $derived(snapshot.history_count);
@@ -187,7 +197,6 @@
     agent = "";
     model = "";
     range = "recent";
-    date = "";
     exactSession = "";
     preferredSort = "time";
     descending = true;
@@ -210,10 +219,17 @@
   export function filterDay(day: string, source: string) {
     resetFilters();
     agent = source;
-    date = day;
-    range = day ? "day" : "all";
+    const selected = day && localWindow(day, day);
+    if (selected) setWindow(selected);
+    else range = "all";
     preferredSort = "time";
     descending = true;
+  }
+
+  function setWindow([since, until]: TimeWindow) {
+    range = "interval";
+    interval = { since, until, agent, bucket: "custom", band: interval?.band };
+    changePage(0);
   }
 
   /** 重用点击时的精确范围，避免实时刷新移动查询边界。 */
@@ -322,7 +338,7 @@
       </button>
       <div class="menu" id="model-spend" popover="auto">
         <b>{msg("已计价 {0} / {1} 条用量记录", totals.priced, totals.billable)}</b>
-        <small>{msg("按模型官方单价估算，不含订阅和渠道优惠。")}</small>
+        <small>{totals.byTier.some(([r]) => r.reference) ? msg("参考估算已计入合计，不代表实际扣款。") : msg("按模型官方单价估算，不含订阅和渠道优惠。")}</small>
         {#if totals.byTier.length}
           <div class="section-title">{msg("计费档位")}</div>
           {#each totals.byTier as [bandRate, bandCount, bandCost]}
@@ -336,37 +352,32 @@
       </div>
     </div>
   </div>
-  <div class="log-tools" class:dated={range === "day"}>
+  <div class="log-tools" class:dated={!!interval}>
     <div class="toolbar">
       <label class="search">
-        <Icon name="search" size={16} />
+        <Icon name="search" size={15} />
         <input bind:this={searchInput} type="search" aria-label={msg("搜索请求")} placeholder={msg("搜索请求")} title={msg("搜索模型、供应商、项目或会话")} bind:value={filter} oninput={() => changePage(0)} />
       </label>
-      <select class="agent-filter" title={agent ? agentName(agent) : msg("全部 Agent")} aria-label={msg("筛选 Agent")} bind:value={agent} onchange={() => { exactSession = ""; model = ""; clearBand(); }}>
-        <option value="">{msg("全部 Agent")}</option>
-        {#each agents as id}<option value={id}>{agentName(id)}</option>{/each}
-      </select>
-      <select class="model-filter" title={model ? modelName(model) : msg("全部模型")} aria-label={msg("筛选模型")} bind:value={model} onchange={clearBand}>
-        <option value="">{msg("全部模型")}</option>
-        {#each models as name}<option value={name}>{modelName(name)}</option>{/each}
-      </select>
-      <select class="range-filter" class:bounded={!!interval} aria-label={msg("筛选记录时间范围")}
-        title={interval ? localDate.format(interval.since * 1000) + msg(" 至 ") + localDate.format((interval.until - 1) * 1000) : undefined} bind:value={range} onchange={(event) => {
-        if (event.currentTarget.value !== "interval") interval = null;
-        if (event.currentTarget.value === 'day' && !date) date = todayKey
-        changePage(0)
-      }}>
-        {#if interval}<option value="interval">{intervalLabel}</option>{/if}
-        <option value="recent">{msg("最近 500 条")}</option>
-        <option value="all">{msg("全部历史")}</option>
-        <option value="day">{msg("指定日期")}</option>
-        <option value="600">{msg("近 10 分钟")}</option>
-        <option value="3600">{msg("近 1 小时")}</option>
-        <option value="today">{msg("今日")}</option>
-      </select>
-      {#if range === 'day'}
-        <input class="date" type="date" max={todayKey} aria-label={msg("选择用量日期")} bind:value={date} onchange={() => changePage(0)} />
-      {/if}
+      <AgentFilter id="request-agent" {agents} bind:value={agent} onchange={() => { exactSession = ""; model = ""; clearBand(); }} />
+      <ToolbarChoice id="request-model" filter="model" title={msg("筛选模型")} value={model}
+        options={[{ id: "", label: msg("全部模型") }, ...models.map(id => ({ id, label: modelName(id) }))]}
+        onSelect={next => { model = next; clearBand(); }} />
+      <ToolbarChoice id="request-range" filter="period" title={msg("筛选记录时间范围")} value={range}
+        hint={interval ? localDate.format(interval.since * 1000) + msg(" 至 ") + localDate.format((interval.until - 1) * 1000) : undefined}
+        options={[
+          ...(interval ? [{ id: "interval", label: intervalLabel }] : []),
+          { id: "recent", label: msg("最近 500 条") }, { id: "all", label: msg("全部历史") },
+          { id: "custom", label: msg("自选时段") }, { id: "600", label: msg("近 10 分钟") },
+          { id: "3600", label: msg("近 1 小时") }, { id: "today", label: msg("今日") },
+        ]}
+        onSelect={next => {
+          if (next === "custom") { picker.open(); return; }
+          range = next;
+          if (next !== "interval") interval = null;
+          changePage(0);
+        }} />
+      <DateRangePicker compact bind:this={picker} today={todayKey} daily={snapshot.daily} {agent}
+        value={interval ? [interval.since, interval.until] : null} onApply={setWindow} />
     </div>
     <div class="diagnostics" role="group" aria-label={msg("按记录状态筛选")}>
       {#if interval?.band}
@@ -389,11 +400,11 @@
       {#if filtering}<button class="clear" onclick={resetFilters}><Icon name="close" size={13} />{msg("清除筛选")}</button>{/if}
     </div>
     <div class="presentation">
-      <button class="density" aria-pressed={compact} title={compact ? msg("标准行高") : msg("紧凑行高")} onclick={() => {
+      <button class="tool-button density" aria-pressed={compact} title={compact ? msg("标准行高") : msg("紧凑行高")} onclick={() => {
         compact = !compact
         localStorage.setItem('tokenmonitor.density', compact ? 'compact' : 'normal')
       }}>{msg("紧凑行高")}</button>
-      <button class="picker" popovertarget="log-columns"><Icon name="columns" size={16} />{msg("显示列")}<Icon name="down" size={14} /></button>
+      <button class="tool-button picker" popovertarget="log-columns"><Icon name="columns" size={15} />{msg("显示列")}<Icon name="down" size={14} /></button>
     </div>
     <div class="menu" id="log-columns" popover="auto">
       <header><b>{msg("显示列")}</b><button class="link" onclick={() => updateColumns({})}>{msg("恢复默认")}</button></header>
@@ -404,7 +415,7 @@
     </div>
   </div>
   {#if exactSession}
-    <div class="trace panel" data-agent={agent}>
+    <div class="trace panel">
       <div class="scope">
         <b><Mark id={agent} />{agentName(agent)} {msg("· 会话追溯")}</b>
         {#if firstTime && lastTime}
@@ -475,7 +486,7 @@
                     <small class="response-model" title={msg("实际模型 · ") + row.actual}>{row.actual}</small>
                   {/if}
                   {#if !compact && aliasHint(row)}
-                    <small title={msg("同名请求曾返回 {0}，仅供参考", aliasHint(row) ?? "")}>{msg("参考 ·")} {modelName(aliasHint(row))}</small>
+                    <small title={row.rate?.reference ? referenceNote(row.rate, row.reference_model) : msg("同名请求曾返回 {0}，仅供参考", aliasHint(row) ?? "")}>{msg("参考 ·")} {modelName(aliasHint(row))}</small>
                   {/if}
                   {#if splitProviders && !columns.includes("provider")}
                     <small class="inline-provider" title={row.provider ?? msg("未知供应商")}>{providerName(row.provider) ?? msg("未知供应商")}</small>
@@ -502,7 +513,7 @@
                   {#if row.usage.messages}
                     <button class="fee" class:cost={row.usage.cost != null} onclick={() => showRequest(row, true)}
                       title={row.usage.cost == null ? priceIssue(row.price_issue) : priceBand(row.rate) + " · " + fmtPreciseCost(row.usage.cost) + msg(" · 查看计费明细")}>
-                      {row.usage.cost == null ? msg("未计价") : fmtCost(row.usage.cost, currency)}
+                      {row.rate?.reference ? "≈" : ""}{row.usage.cost == null ? msg("未计价") : fmtCost(row.usage.cost, currency)}
                       {#if !compact && row.rate}<small><PriceTier rate={row.rate} /></small>{/if}
                     </button>
                   {:else}—{/if}
@@ -596,8 +607,9 @@
         {@const rule = priceRule(rate, selected.usage.input + selected.usage.cache_read + selected.usage.cache_write, !!selected.turn_summary)}
         <details class="pricing" bind:open={showFees}>
           <summary>{msg("计费明细 ·")} {modelName(requestModel(selected))}</summary>
+          {#if rate.reference}<p class="rate-rule">{referenceNote(rate, selected.reference_model)}</p>{/if}
           {#if rule}<p class="rate-rule">{rule}</p>{/if}
-          {#if rate.service === "standard"}<p class="rate-rule">{msg("未记录服务档时按标准服务估算，推理设置不决定服务档。")}</p>{/if}
+          {#if !rate.reference && rate.service === "standard"}<p class="rate-rule">{msg("未记录服务档时按标准服务估算，推理设置不决定服务档。")}</p>{/if}
           <div class="formula">
             <span>{msg("计费项")}</span><span>{msg("Token")}</span><span>{msg("单价 / 百万")}</span><span>{msg("小计")}</span>
             {#each feeLines(selected) as line}
@@ -655,10 +667,10 @@
   .scope b { display: flex; align-items: center; gap: 6px; font-weight: 600; color: var(--ink) }
   .trace-summary { font-size: 11px; text-align: right }
   .segments { flex: 1; height: 37px; justify-content: center }
-  .segments button { display: flex; align-items: end; justify-content: center; flex: 1; max-width: 32px; height: 100%; padding: 1px; border-radius: 4px; color: var(--agent-color, var(--accent)) }
+  .segments button { display: flex; align-items: end; justify-content: center; flex: 1; max-width: 32px; height: 100%; padding: 1px; border-radius: 4px; color: var(--accent) }
   .segments i { display: block; width: 100%; background: currentColor; opacity: .7; border-radius: 2px }
-  .segments .bad { color: var(--red) }
-  .segments .delayed { color: var(--amber, #ba7918) }
+  .segments .bad { color: var(--tide-danger) }
+  .segments .delayed { color: var(--tide-warning) }
   .segments button:is(:hover, [aria-pressed="true"]) { background: var(--wash); box-shadow: 0 1px var(--accent) }
   .segments button:is(:hover, [aria-pressed="true"]) i { opacity: 1 }
   tr.located td { background: color-mix(in srgb, var(--accent) 9%, var(--paper)) }
@@ -668,7 +680,7 @@
   .spend button { text-align: left; anchor-name: --spend }
   .spend strong, .cost { color: var(--ink) }
   .spend button:hover span, .link, .open:hover, .direction { color: var(--accent) }
-  .toolbar, .check, .picker, .search, .pager, .agent, .step, header, .identity { display: flex; align-items: center; gap: 10px }
+  .toolbar, .check, .picker, .pager, .agent, .step, header, .identity { display: flex; align-items: center; gap: 10px }
   .log-tools {
     display: grid;
     grid-template: "filters display" auto "status status" auto / minmax(0, 1fr) auto;
@@ -682,24 +694,16 @@
   .toolbar { grid-area: filters; gap: 7px; }
   .presentation { grid-area: display; display: flex; gap: 8px; white-space: nowrap; }
   .log-tools.dated { grid-template-areas: "filters filters" "status display"; }
-  .search, select, .date, .picker, .step, .density, .jump input { background: var(--paper); border: 1px solid var(--line); border-radius: var(--tabbar-radius); padding: 0 10px; font: inherit; cursor: var(--cursor-action); color: var(--secondary); height: 29px }
+  .step, .jump input { background: var(--paper); border: 1px solid var(--line); border-radius: var(--tabbar-radius); padding: 0 10px; font: inherit; cursor: var(--cursor-action); color: var(--secondary); height: 29px }
   .jump input { width: 62px; padding: 0 5px; text-align: center; height: 28px }
-  select { text-overflow: ellipsis }
-  .model-filter { width: clamp(124px, 13vw, 200px) }
-  .agent-filter { width: clamp(118px, 11vw, 164px) }
-  .range-filter { width: 112px }
-  .range-filter.bounded { width: 140px }
-  .date { max-width: 145px }
-  .density:hover, .density[aria-pressed="true"] { color: var(--accent); background: var(--soft); border-color: color-mix(in srgb, var(--accent) 36%, var(--line)) }
+  .toolbar :global([data-filter="agent"]), .toolbar :global([data-filter="period"]) { flex: none; }
+  .toolbar :global([data-filter="model"]) { width: clamp(164px, 16vw, 240px); }
+  .dated .toolbar :global([data-filter="period"]) { max-width: min(33vw, 330px); }
   .picker { anchor-name: --columns; gap: 7px; white-space: nowrap }
   .picker :global(svg:last-child) { transition: transform var(--t-normal) var(--ease-out); }
   .log-tools:has(#log-columns:popover-open) .picker :global(svg:last-child) { transform: rotate(180deg); }
-  .search { min-width: 0; flex: 1; max-width: clamp(248px, 23vw, 390px); cursor: text; color: var(--muted) }
-  .search :global(svg) { flex: none; }
-  .search input { width: 100%; min-width: 0; font: inherit; outline: none; color: var(--ink); background: transparent; border: 0 }
-  .search input::placeholder { color: var(--muted) }
-  .search:focus-within { border-color: var(--accent) }
-  .picker:hover, .step:enabled:hover, select:hover { color: var(--ink); border-color: var(--muted) }
+  .search { flex: 1; max-width: clamp(248px, 23vw, 390px); }
+  .step:enabled:hover { color: var(--ink); border-color: var(--muted) }
   .check { gap: 7px; min-height: 24px; cursor: var(--cursor-action); white-space: nowrap }
   .check input { margin: 0; accent-color: var(--accent); cursor: pointer; width: 14px; height: 14px }
   .link { white-space: nowrap }
@@ -753,7 +757,7 @@
   .open { text-align: left }
   .compact .open small { font-size: 10px; line-height: 1.15 }
   .open:hover { text-decoration: underline; text-underline-offset: 3px }
-  .problem td:first-child { box-shadow: inset 3px 0 var(--red) }
+  .problem td:first-child { box-shadow: inset 3px 0 var(--tide-danger) }
   .compact td { height: 31px }
   .compact td.empty { height: 160px }
   .badges { display: flex; align-items: center; gap: 4px; margin-top: 2px; max-width: 11em }
@@ -761,9 +765,9 @@
   .badges .protocol { color: var(--accent); background: var(--wash); flex: none }
   .timing { padding: 14px 0 0; border-top: 1px solid var(--line) }
   .timing + dl { border: 0 }
-  .track { border-radius: 6px; background: var(--green); overflow: hidden; height: 6px }
+  .track { border-radius: 6px; background: var(--tide-output); overflow: hidden; height: 6px }
   .track span { display: block; height: 100%; background: var(--accent) }
-  .legend { display: flex; justify-content: space-between; font-size: 12px; margin-top: 8px; color: var(--green) }
+  .legend { display: flex; justify-content: space-between; font-size: 12px; margin-top: 8px; color: var(--tide-output) }
   .legend span:first-child { color: var(--accent) }
   .col-status { padding-right: 14px }
   .model, .source, td small { display: block; max-width: clamp(100px, 9vw, 165px); text-overflow: ellipsis; overflow: hidden }
@@ -771,15 +775,15 @@
   .agent span { text-overflow: ellipsis; overflow: hidden }
   .col-provider, .col-sent, .col-actual, .col-status { color: var(--secondary) }
   td small { margin-top: 2px; color: var(--muted); font-size: .88em }
-  .slow { color: var(--amber) }
+  .slow { color: var(--tide-warning) }
   .slow, .fast { font-weight: 550 }
-  .result::before { content: ''; display: inline-block; vertical-align: 2px; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; background: var(--green) }
-  .failed { color: var(--red) }
+  .result::before { content: ''; display: inline-block; vertical-align: 2px; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; background: var(--muted) }
+  .failed { color: var(--tide-danger) }
   .failed::before { background: currentColor }
   .pager { justify-content: flex-end; padding-top: 7px; font-size: 12px; color: var(--secondary); gap: 14px }
   .pager .hint { margin-right: auto; color: var(--muted) }
   .step { height: 28px; padding: 0 7px; border-radius: 6px }
-  .pager .link[aria-pressed=true] { color: var(--amber) }
+  .pager .link[aria-pressed=true] { color: var(--tide-warning) }
   dialog {
     margin: auto; width: min(460px, 94vw); max-height: 92vh; padding: 12px 20px;
     font-size: 13px; overflow: auto; scrollbar-width: thin; overscroll-behavior: contain;
@@ -813,8 +817,8 @@
     .log-tools { grid-template-areas: "filters filters" "status display"; padding-block: 8px; gap: 6px; }
     .toolbar { gap: 6px; }
     .toolbar .search { max-width: none; }
+    .dated .toolbar :global([data-filter="model"]) { width: 130px; }
     .presentation { gap: 6px; }
-    .toolbar select, .density, .picker { padding-inline: 6px }
     .pager { gap: 10px; font-size: 12px }
   }
   @container monitor (max-width: 885px) {
@@ -833,8 +837,6 @@
     .with-effort + .response-model { display: none; }
     td, th { padding-inline: 5px }
     .col-time { padding-left: 10px }
-    .agent-filter { width: 108px }
-    .range-filter { width: 103px }
     .picker { gap: 4px }
     .hint { display: none }
     .pager .link { margin-right: auto }

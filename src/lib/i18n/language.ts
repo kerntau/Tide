@@ -1,9 +1,11 @@
-import { derived, fromStore } from "svelte/store";
-import { settings } from "../stores/settings.js";
-import { applyLanguage, resolveLocale, type Locale } from "./locale.js";
+import { fromStore, readonly, writable } from "svelte/store";
+
+export type Locale = "zh-Hans" | "en";
 
 const key = "tide-language";
-export const locale = derived<typeof settings, Locale>(settings, ($s) => resolveLocale($s.language));
+const selected = writable<Locale>("zh-Hans");
+/** 窗口只订阅语言，变更统一经过偏好同步。 */
+export const locale = readonly(selected);
 const current = fromStore(locale);
 
 /** 供组件和格式化函数同步读取语言，切换时仅更新依赖该值的视图。 */
@@ -16,9 +18,9 @@ export function intlLocale(): string {
   return isEnglish() ? "en-US" : "zh-CN";
 }
 
-function apply(locale: Locale) {
-  applyLanguage(locale);
-  settings.update((s) => s.language === locale ? s : { ...s, language: locale });
+function apply(next: Locale) {
+  document.documentElement.lang = next;
+  selected.set(next);
 }
 
 /** 在挂载窗口前读取偏好，另一窗口修改后立即同步。 */

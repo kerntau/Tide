@@ -1,33 +1,18 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { getMessages } from "../i18n/index.js";
+import { CATALOG } from "../i18n/index.js";
 import {
   setCurrency,
   currencySymbol,
   convertCost,
   formatCost,
-  formatCreditAmount,
   formatModelCost,
   formatTokens,
   formatAxisTokens,
-  formatTimeAgo,
-  nextTimeAgoUpdate,
-  formatDuration,
   modelColor,
-  formatDeviceName,
-  deviceIdentityKey,
-  deviceDisplayNames,
 } from "./format.js";
 
 beforeEach(() => {
   setCurrency("USD");
-});
-
-it("schedules footer updates at the next displayed minute or hour", () => {
-  expect(nextTimeAgoUpdate(59_999)).toBe(1);
-  expect(nextTimeAgoUpdate(60_000)).toBe(60_000);
-  expect(nextTimeAgoUpdate(3_599_999)).toBe(1);
-  expect(nextTimeAgoUpdate(3_600_000)).toBe(3_600_000);
-  expect(nextTimeAgoUpdate(NaN)).toBeNull();
 });
 
 // ── formatCost ──────────────────────────────────────────────────────
@@ -68,30 +53,6 @@ describe("formatCost", () => {
   });
 });
 
-// `UsageBars` used to format credit/spend-limit amounts with its own
-// `Intl.NumberFormat({ currency: "USD" })`, so those two figures stayed in
-// dollars while everything around them followed the user's currency.
-describe("formatCreditAmount", () => {
-  it("drops the cents for whole amounts and keeps thousands separators", () => {
-    expect(formatCreditAmount(70)).toBe("$70");
-    expect(formatCreditAmount(1500)).toBe("$1,500");
-  });
-
-  it("keeps two decimals for fractional amounts", () => {
-    expect(formatCreditAmount(70.5)).toBe("$70.50");
-  });
-
-  it("converts and stamps the selected currency", () => {
-    setCurrency("EUR");
-    expect(formatCreditAmount(70)).toBe("€64.40");
-  });
-
-  it("follows the JPY no-decimals rule", () => {
-    setCurrency("JPY");
-    expect(formatCreditAmount(1)).toBe("¥150");
-  });
-});
-
 describe("formatModelCost", () => {
   it("shows the known default amount without an unavailable-price suffix", () => {
     expect(formatModelCost(0.25909125, false, "default")).toBe("$0.26");
@@ -112,7 +73,7 @@ describe("formatModelCost", () => {
   it("returns Free when model pricing is known and the cost is zero", () => {
     expect(formatModelCost(0, true)).toBe("Free");
     expect(formatModelCost(0, undefined)).toBe("Free");
-    const zh = getMessages("zh-Hans");
+    const zh = CATALOG["zh-Hans"];
     expect(formatModelCost(0, true, undefined, zh)).toBe("免费");
     expect(formatModelCost(0, false, undefined, zh)).toBe("未计价");
     expect(formatModelCost(1.23, false, undefined, zh)).toBe("≥$1.23");
@@ -200,41 +161,6 @@ describe("formatAxisTokens", () => {
   });
 });
 
-// ── formatTimeAgo ───────────────────────────────────────────────────
-
-describe("formatTimeAgo", () => {
-  it("returns 'just now' for <5 seconds ago", () => {
-    const iso = new Date(Date.now() - 2000).toISOString();
-    expect(formatTimeAgo(iso, getMessages("en"))).toBe("just now");
-  });
-
-  it("returns seconds for <60s", () => {
-    const iso = new Date(Date.now() - 30_000).toISOString();
-    expect(formatTimeAgo(iso, getMessages("en"))).toBe("30s ago");
-  });
-
-  it("returns minutes for <1h", () => {
-    const iso = new Date(Date.now() - 5 * 60_000).toISOString();
-    expect(formatTimeAgo(iso, getMessages("en"))).toBe("5m ago");
-  });
-
-  it("returns hours for >=1h", () => {
-    const iso = new Date(Date.now() - 2 * 3_600_000).toISOString();
-    expect(formatTimeAgo(iso, getMessages("en"))).toBe("2h ago");
-  });
-});
-
-describe("formatDuration", () => {
-  it.each([
-    [((2 * 7 + 3) * 24 + 4) * 3_600_000 + 5 * 60_000, "2w 3d 4h"],
-    [18 * 3_600_000, "18h"],
-    [(7 * 24 + 1) * 3_600_000 + 60_000, "1w 1h 1m"],
-    [30_000, "1m"],
-  ])("formats %d ms as %s", (ms, expected) => {
-    expect(formatDuration(ms)).toBe(expected);
-  });
-});
-
 // ── modelColor ──────────────────────────────────────────────────────
 
 describe("modelColor", () => {
@@ -274,71 +200,5 @@ describe("modelColor", () => {
       expect(c).not.toMatch(/ 0% /);
       for (const h of familyHues) expect(Math.abs(hue(c) - h)).toBeGreaterThan(10);
     }
-  });
-});
-
-// ── device display names ───────────────────────────────────────────────
-
-describe("formatDeviceName", () => {
-  it("replaces dashes with spaces", () => {
-    expect(formatDeviceName("AWS-RustDesk")).toBe("AWS RustDesk");
-  });
-
-  it("strips a trailing OS parenthetical", () => {
-    expect(formatDeviceName("thomas-Linux-Desktop (Linux)")).toBe("thomas Linux Desktop");
-  });
-
-  it("leaves a plain name unchanged", () => {
-    expect(formatDeviceName("tianhe")).toBe("tianhe");
-    expect(formatDeviceName("Local")).toBe("Local");
-  });
-
-  it("strips auto-sync OS and hash suffixes", () => {
-    expect(formatDeviceName("thomas-Linux-Desktop-Linux-3033b0e0")).toBe("Thomas Linux Desktop");
-    expect(formatDeviceName("thomas-Linux-Desktop-Linux")).toBe("Thomas Linux Desktop");
-  });
-});
-
-describe("deviceIdentityKey", () => {
-  it("treats auto-sync slug variants and display names as the same device", () => {
-    const plain = deviceIdentityKey("Thomas Linux Desktop");
-    expect(deviceIdentityKey("thomas-Linux-Desktop-Linux-3033b0e0")).toBe(plain);
-    expect(deviceIdentityKey("thomas-Linux-Desktop-Linux")).toBe(plain);
-  });
-});
-
-describe("deviceDisplayNames", () => {
-  it("maps each name to its base form when there is no collision", () => {
-    const m = deviceDisplayNames(["AWS-RustDesk", "tianhe", "Local"]);
-    expect(m.get("AWS-RustDesk")).toBe("AWS RustDesk");
-    expect(m.get("tianhe")).toBe("tianhe");
-    expect(m.get("Local")).toBe("Local");
-  });
-
-  it("keeps the parenthetical when two names collide on the base", () => {
-    const m = deviceDisplayNames(["Desktop (Linux)", "Desktop (Windows)"]);
-    expect(m.get("Desktop (Linux)")).toBe("Desktop (Linux)");
-    expect(m.get("Desktop (Windows)")).toBe("Desktop (Windows)");
-  });
-
-  it("drops the parenthetical when names do not collide", () => {
-    const m = deviceDisplayNames(["Desktop (Linux)", "Laptop (Windows)"]);
-    expect(m.get("Desktop (Linux)")).toBe("Desktop");
-    expect(m.get("Laptop (Windows)")).toBe("Laptop");
-  });
-
-  it("falls back to the raw name for paren-less collisions", () => {
-    const m = deviceDisplayNames(["foo-bar", "foo bar"]);
-    expect(m.get("foo-bar")).toBe("foo-bar");
-    expect(m.get("foo bar")).toBe("foo bar");
-  });
-
-  it("collapses auto-sync slug variants to the friendly base", () => {
-    const m = deviceDisplayNames([
-      "thomas-Linux-Desktop-Linux",
-      "thomas-Linux-Desktop-Linux-3033b0e0",
-    ]);
-    expect(m.get("thomas-Linux-Desktop-Linux")).toBe("Thomas Linux Desktop");
-    expect(m.get("thomas-Linux-Desktop-Linux-3033b0e0")).toBe("Thomas Linux Desktop");
   });
 });

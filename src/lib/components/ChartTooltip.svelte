@@ -1,15 +1,29 @@
 <script lang="ts">
   import { onMount, type Snippet } from "svelte";
 
-  let { width = 176, children }: { width?: number; children: Snippet } = $props();
+  let { width = 176, children, plot, marker }: {
+    width?: number;
+    children: Snippet;
+    plot?: HTMLElement;
+    marker?: number;
+  } = $props();
   let tip: HTMLDivElement;
 
   function place(bounds: DOMRect, x: number, y: number) {
     const gap = 14;
-    const right = bounds.width - width;
+    let right = bounds.width - width;
+    if (plot) {
+      // 日历悬停时指向对应的周数据点，避免遮住热力图及当前高亮的周。
+      const area = plot.getBoundingClientRect();
+      if (marker != null) {
+        x = area.left - bounds.left + area.width * marker;
+        y = area.top - bounds.top + area.height / 2;
+      }
+      if (area.width >= (width + gap) * 2) right = area.right - bounds.left - width;
+    }
     const fitsRight = x + gap <= right;
     const fitsLeft = x >= width + gap;
-    const left = fitsRight ? x + gap : fitsLeft ? x - width - gap : Math.min(x - width / 2, right);
+    const left = Math.min(right, fitsRight ? x + gap : fitsLeft ? x - width - gap : x - width / 2);
 
     // 窄图表左右都放不下时改用上下方，行数变化时由 CSS 按实际高度约束位置。
     const top = fitsRight || fitsLeft ? y + "px - 50%"
@@ -23,18 +37,23 @@
     place(bounds, fraction * bounds.width, bounds.height / 2);
   }
 
+  $effect(() => {
+    if (plot && marker != null) aim(marker);
+  });
+
   onMount(() => {
-    const plot = tip.parentElement!;
+    const container = tip.parentElement!;
     function move(event: MouseEvent) {
-      const bounds = plot.getBoundingClientRect();
+      if (marker != null) return;
+      const bounds = container.getBoundingClientRect();
       place(bounds, event.clientX - bounds.left, event.clientY - bounds.top);
     }
 
-    plot.addEventListener("mouseenter", move);
-    plot.addEventListener("mousemove", move);
+    container.addEventListener("mouseenter", move);
+    container.addEventListener("mousemove", move);
     return () => {
-      plot.removeEventListener("mouseenter", move);
-      plot.removeEventListener("mousemove", move);
+      container.removeEventListener("mouseenter", move);
+      container.removeEventListener("mousemove", move);
     };
   });
 </script>

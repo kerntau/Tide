@@ -16,6 +16,8 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 pub struct RequestSource {
     #[serde(default)]
     pub(crate) model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reference_model: Option<String>,
     #[serde(default)]
     pub day: String,
     pub agent: String,
@@ -185,6 +187,15 @@ pub struct DailyUsage {
     pub agent: String,
     pub usage: Usage,
     pub sessions: usize,
+    /// 与请求明细一致，包含未返回 Token 的失败记录。
+    pub records: usize,
+}
+
+#[derive(Default)]
+struct DayTotals {
+    usage: Usage,
+    sessions: HashSet<String>,
+    records: usize,
 }
 
 /// 明细按导入顺序追加，单独维护实时窗口，历史补录不会挤掉最新请求。
@@ -203,7 +214,7 @@ pub(crate) struct History {
     latest: BTreeSet<(i64, usize)>,
     keys: HashMap<(AgentKind, u64), usize>,
     sessions: HashMap<&'static str, HashSet<String>>,
-    days: BTreeMap<(String, &'static str), (Usage, HashSet<String>)>,
+    days: BTreeMap<(String, &'static str), DayTotals>,
 }
 
 impl History {
@@ -264,7 +275,8 @@ impl History {
             .entry(alias)
             .or_insert_with(|| Some((e.model.clone(), 0)));
         if let Some((model, count)) = observed {
-            if model == &e.model && e.telemetry.rate.is_some() {
+            if model == &e.model && e.telemetry.price_issue.is_none() && e.telemetry.rate.is_some()
+            {
                 *count = count.saturating_add(1);
             } else {
                 *observed = None;
@@ -272,7 +284,13 @@ impl History {
         }
     }
 
-    /// 仅在同一桌面客户端有多笔一致的响应记录时提示，绝不改写历史的计费型号。
+    /// 同一别名至少两笔返回一致且无冲突，才可用作参考。
+    pub(super) fn observed_model(&self, alias: &str) -> Option<&str> {
+        let (name, count) = self.claude_routes.get(alias)?.as_ref()?;
+        (*count >= 2 && name != alias).then_some(name.as_str())
+    }
+
+    /// 仅展示原生会话里实际出现过的路由线索。
     pub(super) fn model_hints(&self) -> HashMap<String, String> {
         if !self.includes(AgentKind::ClaudeDesktop.id()) {
             return HashMap::new();
@@ -280,8 +298,8 @@ impl History {
         self.unresolved_turns
             .iter()
             .filter_map(|alias| {
-                let (name, count) = self.claude_routes.get(alias)?.as_ref()?;
-                (*count >= 2 && name != alias).then(|| (alias.clone(), name.clone()))
+                self.observed_model(alias)
+                    .map(|name| (alias.clone(), name.to_owned()))
             })
             .collect()
     }
@@ -306,6 +324,7 @@ impl History {
             session: e.session_id.clone(),
             project: e.project.clone(),
             model: e.model.clone(),
+            reference_model: e.telemetry.reference_model.clone(),
             requested,
             actual: meta.actual.clone(),
             display_model: e.telemetry.display_model.clone(),
@@ -340,13 +359,14 @@ impl History {
             .entry(e.agent.id())
             .or_default()
             .insert(e.session_id.clone());
+        let day = self
+            .days
+            .entry((row.day.clone(), e.agent.id()))
+            .or_default();
+        day.records += 1;
+        day.sessions.insert(e.session_id.clone());
         if e.usage.messages > 0 {
-            let (usage, sessions) = self
-                .days
-                .entry((row.day.clone(), e.agent.id()))
-                .or_default();
-            usage.add(&row.usage);
-            sessions.insert(e.session_id.clone());
+            day.usage.add(&row.usage);
         }
         // 使用永久下标，只补查仍可能写入客户端日志的 Codex 请求。
         if e.agent == AgentKind::Codex
@@ -372,11 +392,12 @@ impl History {
         self.days
             .iter()
             .filter(|((_, agent), _)| self.includes(agent))
-            .map(|((day, agent), (usage, sessions))| DailyUsage {
+            .map(|((day, agent), totals)| DailyUsage {
                 day: day.clone(),
                 agent: agent.to_string(),
-                usage: usage.clone(),
-                sessions: sessions.len(),
+                usage: totals.usage.clone(),
+                sessions: totals.sessions.len(),
+                records: totals.records,
             })
             .collect()
     }
@@ -469,5 +490,13 @@ mod tests {
         let restored: Request = serde_json::from_value(json).unwrap();
         assert_eq!(restored.usage.output, 17);
         assert_eq!(restored.source, rows[1].source);
+
+        event.error = true;
+        event.usage = Usage::default();
+        history.record(&event);
+        let daily = history.daily();
+        assert_eq!(daily[1].records, 2);
+        assert_eq!(daily[1].sessions, 1);
+        assert_eq!(daily[1].usage.output, 17);
     }
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { localWindow, shiftDay, windowFields } from "./timeWindow.js";
 import type { ChartBucket } from "../types/index.js";
 import { chartRequestWindow, filterVisibleChartBuckets, getXAxisTicks, shouldHideFutureBucket } from "./chartBuckets.js";
 
@@ -110,6 +111,23 @@ describe("chartBuckets", () => {
 });
 
 describe("看板时段追溯", () => {
+  it("自选范围包含结束分钟，按本地时间跨年并拒绝倒置的起止时间", () => {
+    const range = localWindow("2026-12-31", "2027-01-01", "23:55", "00:04")!;
+    expect(range[1] - range[0]).toBe(600);
+    expect(windowFields(range)).toEqual({ first: "2026-12-31", last: "2027-01-01", from: "23:55", to: "00:04" });
+    expect(localWindow("2026-12-31", "2026-12-31", "12:30", "12:29")).toBeNull();
+    expect(shiftDay("2024-03-01", -1)).toBe("2024-02-29");
+    expect(windowFields(localWindow("2024-02-29", "2024-02-29")!).to).toBe("23:59");
+  });
+
+  it("分钟和刻钟追溯按真实边界截断，左右相邻区间没有重叠", () => {
+    const key = "2026-12-28T12:15:00+0800";
+    const start = Date.parse("2026-12-28T12:15:00+08:00") / 1000;
+    expect(chartRequestWindow(key, [start - 10, start + 900], 1)).toEqual([start, start + 60]);
+    expect(chartRequestWindow(key, [start + 60, start + 1000], 15)).toEqual([start + 60, start + 900]);
+    expect(chartRequestWindow(key, [start + 60, start + 120], 1)).toBeNull();
+  });
+
   it("使用原生时区偏移区分回拨的两个小时，并裁切五小时窗口的首尾", () => {
     const first = Date.parse("2026-11-01T01:00:00-04:00") / 1000;
     const range: [number, number] = [first + 37, first + 4280];

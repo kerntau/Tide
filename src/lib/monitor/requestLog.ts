@@ -143,10 +143,28 @@ export function modelWithoutEffort(name: string, effort: string | null | undefin
 /** 使用后端已经匹配的档位，界面不再按模型名推算费率。 */
 export function priceBand(rate: RequestRow["rate"] | null) {
   if (!rate?.tier || !rate.service) return msg("未计价");
+  if (rate.reference) {
+    const labels = { alias: "同名参考", family: "同类参考", agent: "常用参考", baseline: "基准参考", standard: "标准参考", short: "短档参考" } as const;
+    return msg(labels[rate.reference]);
+  }
   const service = services[rate.service];
   const tier = rate.tier === "standard" && rate.threshold ? "短上下文" : tiers[rate.tier];
   if (!service) return msg(tier);
   return tier === "标准" ? msg(service) : msg(tier) + " · " + msg(service);
+}
+
+/** 只解释本次实际采用的参考单价，不用参考型号覆盖原始响应。 */
+export function referenceNote(rate: RequestRow["rate"], model?: string) {
+  const name = modelName(model ?? null);
+  switch (rate?.reference) {
+    case "alias": return msg("同一别名多次返回相同型号，按 {0} 的单价估算。", name);
+    case "family": return msg("日志未注明具体版本，按 {0} 的单价估算。", name);
+    case "agent": return msg("未确认型号，按此 Agent 常用的 {0} 单价估算。", name);
+    case "baseline": return msg("缺少可核对的型号，按默认基准 {0} 的单价估算。", name);
+    case "standard": return msg("服务档位未匹配，采用该模型的标准服务单价。");
+    case "short": return msg("只有整轮用量，按短上下文单价估算。");
+    default: return "";
+  }
 }
 
 /** 说明当前档位采用的输入总量或时间规则。 */
@@ -173,7 +191,7 @@ export function feeLines(row: RequestRow) {
   if (!row.rate) return [];
   const { usage, rate } = row;
   const long = Math.min(row.long_write ?? 0, usage.cache_write);
-  const openai = requestModel(row).startsWith("gpt-");
+  const openai = (row.reference_model ?? requestModel(row)).startsWith("gpt-");
   const shortName = rate.write === rate.long_write ? msg("缓存写入") : openai ? msg("写入 30 分钟") : msg("写入 5 分钟");
   return [
     { name: msg("新输入"), count: usage.input, price: rate.input },

@@ -609,6 +609,42 @@ impl Monitor {
         self.requests.records()
     }
 
+    /// 自选时段只扫描已去重的请求，按模型返回小计，不将整份明细传给窗口。
+    pub(crate) fn models_in_window(
+        &self,
+        (since, until): (i64, i64),
+        agent: &str,
+        split: bool,
+        history_count: usize,
+    ) -> Vec<ModelUsage> {
+        let mut groups = HashMap::new();
+        let sources: HashMap<_, _> = AgentKind::ALL
+            .iter()
+            .map(|kind| (kind.id(), kind.id()))
+            .collect();
+        // 与热力图按同一份快照截断，查询期间追加的记录在下一次刷新时一起展示。
+        for row in self.records().take(history_count) {
+            if row.usage.messages == 0
+                || !(since..until).contains(&row.recorded_at)
+                || (!agent.is_empty() && row.agent != agent)
+            {
+                continue;
+            }
+            let key = (&row.model, group_provider(row.provider.as_deref(), split));
+            let group = groups.entry(key).or_insert_with(ModelAgg::default);
+            group.all.add(&row.usage);
+            if let Some(&source) = sources.get(row.agent.as_str()) {
+                group.agents.insert(source);
+            }
+        }
+        model_rows(
+            groups
+                .into_iter()
+                .map(|((model, source), usage)| ((model.clone(), source.map(str::to_owned)), usage))
+                .collect(),
+        )
+    }
+
     // 等所有 CLI 明细入库后再检查桌面端汇总。会话索引可能随旧会话一起被清理。
     fn fill_code_history(&mut self, now: i64) {
         if !self.backfill_finished || self.code_summaries.is_empty() {
@@ -968,6 +1004,37 @@ impl Monitor {
             }
         }
         event.prepare_usage();
+        if event.telemetry.price_issue.is_some() {
+            let alias = (event.agent == AgentKind::ClaudeDesktop && event.telemetry.turn_summary)
+                .then(|| self.requests.observed_model(&event.model))
+                .flatten();
+            // 历史汇总最后导入，可从已完成的同源响应中选用量最大的有价型号。
+            let common = if event.telemetry.code_summary && alias.is_none() {
+                self.agents.get(&event.agent).and_then(|agent| {
+                    agent
+                        .models
+                        .iter()
+                        .filter(|((model, _), _)| {
+                            pricing::quote(
+                                model,
+                                &Usage::default(),
+                                event.ts,
+                                pricing::Service::Standard,
+                                false,
+                            )
+                            .is_ok()
+                        })
+                        .max_by_key(|(_, group)| group.all.total_tokens())
+                        .map(|((model, _), _)| model.as_str())
+                })
+            } else {
+                None
+            };
+            let (rate, model) = pricing::reference_rate(&event, alias, common);
+            event.usage.cost = Some(rate.cost(&event.usage, event.telemetry.long_write));
+            event.telemetry.rate = Some(rate);
+            event.telemetry.reference_model = Some(model);
+        }
         self.changes = self.changes.wrapping_add(1);
         let request_index = self.requests.record(&event);
         let ts = event.ts;
@@ -1768,7 +1835,6 @@ mod tests {
                 "day",
                 0,
                 chrono::DateTime::from_timestamp(now, 0).unwrap().into(),
-                None,
             )
             .unwrap()
         };
@@ -2008,7 +2074,6 @@ mod tests {
                     "day",
                     0,
                     chrono::DateTime::from_timestamp(now, 0).unwrap().into(),
-                    None,
                 )
                 .unwrap(),
                 split,
@@ -2035,7 +2100,7 @@ mod tests {
                 .iter()
                 .filter(|m| !m.pricing_available)
                 .count(),
-            1
+            0
         );
         assert_eq!((all.session_count, by_source.session_count), (1, 1));
         assert_eq!(
@@ -2053,7 +2118,10 @@ mod tests {
         assert_eq!(rates.clone().map(|r| r.count).sum::<u64>(), 5);
         assert!((rates.map(|r| r.cost).sum::<f64>() - all.total_cost).abs() < 1e-12);
         assert_eq!(by_source.total_tokens, 550);
-        assert_eq!(by_source.unpriced_tokens, 110);
+        assert_eq!(by_source.unpriced_tokens, 0);
+        assert_eq!(by_source.reference_tokens, 110);
+        assert!(by_source.reference_cost > 0.0);
+        assert_eq!(by_source.reference_cost, all.reference_cost);
         assert_eq!(by_source.unpriced_tokens, all.unpriced_tokens);
         assert!(all
             .model_breakdown
@@ -2063,7 +2131,10 @@ mod tests {
         assert_eq!(all.total_cost, by_source.total_cost);
         assert_eq!(all.total_cost, split.totals.all.cost.unwrap());
         assert!(
-            (by_source.total_cost - 4.0 * (60.0 + 80.0 + 12.0 + 12.5 + 28.0) / 1_000_000.0).abs()
+            (by_source.total_cost
+                - by_source.reference_cost
+                - 4.0 * (60.0 + 80.0 + 12.0 + 12.5 + 28.0) / 1_000_000.0)
+                .abs()
                 < 1e-12
         );
         assert_eq!(
@@ -2588,7 +2659,30 @@ mod tests {
         monitor.record_event(response("2", "gpt-6.2-sol"), now);
         assert_eq!(monitor.requests.model_hints()["local-alias"], "gpt-6.2-sol");
         let original = monitor.history(0, 1).remove(0);
-        assert!(original.actual.is_none() && original.usage.cost.is_none());
+        assert!(original.actual.is_none() && original.usage.cost.is_some());
+        assert_eq!(
+            original.rate.unwrap().reference,
+            Some(pricing::Reference::Baseline)
+        );
+        let mut second = turn.clone();
+        second["sessionId"] = "another".into();
+        let row = parsers::parse_value(
+            AgentKind::ClaudeDesktop,
+            &second,
+            &mut parsers::ParseState::default(),
+            "another",
+            now,
+        )
+        .unwrap();
+        monitor.record_event(row, now);
+        let matched = monitor.history(3, 4).remove(0);
+        assert_eq!(matched.reference_model.as_deref(), Some("gpt-6.2-sol"));
+        assert_eq!(
+            matched.rate.unwrap().reference,
+            Some(pricing::Reference::Alias)
+        );
+        assert!(matched.actual.is_none());
+        assert_eq!(matched.usage.cost, Some(0.7));
         monitor.record_event(response("3", "gpt-6.3-astra"), now);
         assert!(monitor.requests.model_hints().is_empty());
     }

@@ -1,5 +1,5 @@
 //! 仅读取工作区 chatSessions 中的本地用量记录。
-use super::parser::{path_to_string, ParsedEntry, SessionParseResult};
+use super::parser::{ParsedEntry, SessionParseResult};
 use chrono::{DateTime, Local};
 use serde::de::{MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
@@ -74,11 +74,7 @@ fn parse_cursor_usage_from_object(
     }
 }
 
-fn collect_cursor_entries_from_value(
-    value: &Value,
-    session_key: &str,
-    entries: &mut Vec<ParsedEntry>,
-) {
+fn collect_cursor_entries_from_value(value: &Value, entries: &mut Vec<ParsedEntry>) {
     match value {
         Value::Object(map) => {
             let usage_map = map
@@ -112,18 +108,13 @@ fn collect_cursor_entries_from_value(
                         .map(ToString::to_string);
                     entries.push(ParsedEntry {
                         timestamp,
-                        model: model.into(),
+                        model,
                         input_tokens: input,
                         output_tokens: output,
                         cache_creation_5m_tokens: 0,
                         cache_creation_1h_tokens: cache_write,
                         cache_read_tokens: cache_read,
-                        web_search_requests: 0,
-                        billed_cost: None,
-                        unique_hash: unique_hash.map(Into::into),
-                        session_key: session_key.into(),
-                        agent_scope: crate::stats::subagent::AgentScope::Main,
-                        session_meta: None,
+                        unique_hash,
                     });
                 }
             }
@@ -132,12 +123,12 @@ fn collect_cursor_entries_from_value(
                 if key == "tokenUsage" || key == "usage" {
                     continue;
                 }
-                collect_cursor_entries_from_value(nested, session_key, entries);
+                collect_cursor_entries_from_value(nested, entries);
             }
         }
         Value::Array(values) => {
             for nested in values {
-                collect_cursor_entries_from_value(nested, session_key, entries);
+                collect_cursor_entries_from_value(nested, entries);
             }
         }
         _ => {}
@@ -266,17 +257,17 @@ pub(crate) fn parse_cursor_session_file(path: &Path) -> SessionParseResult {
         Ok(file) => file,
         Err(error) => {
             tracing::warn!(
-                path = %path_to_string(path),
+                path = %path.display(),
                 error = %error,
                 "Failed to open Cursor chat session file"
             );
-            return (Vec::new(), Vec::new(), 0, false);
+            return (Vec::new(), 0, false);
         }
     };
     let mut content = Vec::new();
     if let Err(error) = file.read_to_end(&mut content) {
-        tracing::warn!(path = %path_to_string(path), %error, "Failed to read Cursor chat session file");
-        return (Vec::new(), Vec::new(), 0, false);
+        tracing::warn!(path = %path.display(), %error, "Failed to read Cursor chat session file");
+        return (Vec::new(), 0, false);
     }
     let (content, lines_read) = match std::str::from_utf8(&content) {
         Ok(text) => (Cow::Borrowed(text), text.lines().count()),
@@ -294,29 +285,28 @@ pub(crate) fn parse_cursor_session_file(path: &Path) -> SessionParseResult {
             (Cow::Owned(text), lines_read)
         }
     };
-    let session_key = format!("cursor-file:{}", path_to_string(path));
 
     let mut entries = Vec::new();
     if let Ok(CursorUsageTree(value)) = serde_json::from_str(&content) {
-        collect_cursor_entries_from_value(&value, &session_key, &mut entries);
+        collect_cursor_entries_from_value(&value, &mut entries);
     } else {
         let mut parsed_lines = 0usize;
         for line in content.lines() {
             if let Ok(CursorUsageTree(value)) = serde_json::from_str(line) {
                 parsed_lines += 1;
-                collect_cursor_entries_from_value(&value, &session_key, &mut entries);
+                collect_cursor_entries_from_value(&value, &mut entries);
             }
         }
         if parsed_lines == 0 && lines_read > 0 {
             tracing::warn!(
-                path = %path_to_string(path),
+                path = %path.display(),
                 lines_read,
                 "Cursor chat session file could not be parsed as JSON"
             );
         }
     }
 
-    (entries, Vec::new(), lines_read, true)
+    (entries, lines_read, true)
 }
 
 #[cfg(test)]
@@ -331,10 +321,6 @@ mod tests {
             assert_eq!(a.timestamp, b.timestamp);
             assert_eq!(a.model, b.model);
             assert_eq!(a.unique_hash, b.unique_hash);
-            assert_eq!(a.session_key, b.session_key);
-            assert_eq!(a.agent_scope, b.agent_scope);
-            assert_eq!(a.billed_cost, b.billed_cost);
-            assert!(a.session_meta.is_none() && b.session_meta.is_none());
             let tokens = |e: &ParsedEntry| {
                 [
                     e.input_tokens,
@@ -342,7 +328,6 @@ mod tests {
                     e.cache_read_tokens,
                     e.cache_creation_5m_tokens,
                     e.cache_creation_1h_tokens,
-                    e.web_search_requests,
                 ]
             };
             assert_eq!(tokens(a), tokens(b));
@@ -353,7 +338,6 @@ mod tests {
     fn cursor_rewritten_document_matches_full_json_parser() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("session.json");
-        let key = format!("cursor-file:{}", path_to_string(&path));
         let initial = r#"{
             "z": [{"timestamp":1800000000,"tokenUsage":null,"usage":{"inputTokens":12}}],
             "duplicate": {"timestamp":1800000000,"inputTokens":13},
@@ -364,16 +348,15 @@ mod tests {
         }"#;
         for document in [initial.to_string(), initial.replace(" 14 ", " 24 ")] {
             fs::write(&path, &document).unwrap();
-            let (actual, changes, lines_read, opened) = parse_cursor_session_file(&path);
+            let (actual, lines_read, opened) = parse_cursor_session_file(&path);
             let mut expected = Vec::new();
             collect_cursor_entries_from_value(
                 &serde_json::from_str(&document).unwrap(),
-                &key,
                 &mut expected,
             );
             assert_eq!(expected.len(), 6);
             assert_same_entries(&actual, &expected);
-            assert!(changes.is_empty() && opened);
+            assert!(opened);
             assert_eq!(lines_read, document.lines().count());
         }
     }
@@ -390,13 +373,11 @@ mod tests {
         content.extend_from_slice(b"\xff\n");
         content.extend_from_slice(records[1].as_bytes());
         fs::write(&path, content).unwrap();
-        let (actual, _, lines_read, opened) = parse_cursor_session_file(&path);
-        let key = format!("cursor-file:{}", path_to_string(&path));
+        let (actual, lines_read, opened) = parse_cursor_session_file(&path);
         let mut expected = Vec::new();
         for record in records {
             collect_cursor_entries_from_value(
                 &serde_json::from_str(record).unwrap(),
-                &key,
                 &mut expected,
             );
         }

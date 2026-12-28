@@ -53,7 +53,7 @@ function parseDateTimeKey(sortKey: string): number | null {
 }
 
 /** 返回请求计入时间的左闭右开区间。滚动窗口两端和今天最后一格由后端实际查询边界裁切。 */
-export function chartRequestWindow(key: string | undefined, range: [number, number]): [number, number] | null {
+export function chartRequestWindow(key: string | undefined, range: [number, number], minutes?: number | null): [number, number] | null {
   if (!key) return null;
   let start: number;
   let end: number;
@@ -61,7 +61,7 @@ export function chartRequestWindow(key: string | undefined, range: [number, numb
     const time = parseDateTimeKey(key);
     if (time == null) return null;
     start = time / 1000;
-    end = start + 3600;
+    end = start + (minutes ?? 60) * 60;
   } else {
     const date = DATE_KEY_RE.exec(key) ?? MONTH_KEY_RE.exec(key);
     if (!date) return null;

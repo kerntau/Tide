@@ -2,6 +2,7 @@
   import Mark from "./Mark.svelte";
   import { alertText, msg } from "../i18n/desktop.js";
   import "./monitor.css";
+  import type { TimeWindow } from "../components/timeWindow.js";
   import HistoryModels from "./HistoryModels.svelte";
   import RequestLog from "./RequestLog.svelte";
   import AgentOverview from "./AgentOverview.svelte";
@@ -33,6 +34,14 @@
   } = $props();
 
   let range = $state<Range>("all");
+  let historyWindow = $state<TimeWindow | null>(null);
+  let calendarWindow = $state<TimeWindow | null>(null);
+
+  // 从热力图选自然日时同步模型表，模型表仍可单独缩小到分钟。
+  function setDates(window: TimeWindow | null) {
+    calendarWindow = historyWindow = window;
+    range = "all";
+  }
   let selected = $state("");
   let liveAgent = $state("");
   let period = $state("recent");
@@ -56,7 +65,13 @@
   }
 
   function openModel(name: string, provider?: string | null, agent = selected) {
-    requestLog.filterModel(provider ? name + " · " + provider : name, agent, range);
+    const model = provider ? name + " · " + provider : name;
+    if (historyWindow) {
+      const [since, until] = historyWindow;
+      requestLog.filterWindow({ since, until, agent, model, bucket: "custom" });
+    } else {
+      requestLog.filterModel(model, agent, range);
+    }
     navigate("requests");
   }
 
@@ -154,7 +169,7 @@
     <LiveMonitor {snapshot} {agents} {currency} {openSession} {openWindow} bind:selected={liveAgent} />
     <Trend {agents} {openMinute} agent={liveAgent} buckets={liveAgent ? agents.find((a) => a.id === liveAgent)?.trend ?? [] : snapshot.trend} />
   {:else if page === 'history'}
-    <Heatmap {snapshot} {agents} {currency} bind:selected bind:period {openHistory} />
-    <HistoryModels {snapshot} {agents} {currency} {selected} {openModel} {splitProviders} bind:range />
+    <Heatmap {snapshot} {agents} {currency} bind:selected bind:period {calendarWindow} {setDates} {openHistory} {openWindow} />
+    <HistoryModels {snapshot} {agents} {currency} {selected} {openModel} {splitProviders} bind:range bind:historyWindow />
   {/if}
 </div>

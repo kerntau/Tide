@@ -1,3 +1,4 @@
+import type { TimeWindow } from "../components/timeWindow.js";
 import { writable } from "svelte/store";
 import type { UsagePeriod, UsageProvider } from "../types/index.js";
 
@@ -17,6 +18,7 @@ function remember<T extends string>(key: string, options: readonly T[], fallback
 
 export const activeProvider = writable<UsageProvider>("all");
 export const activePeriod = remember<UsagePeriod>("tide-period", ["5h", "day", "week", "month", "year"], "day");
+export const customWindow = writable<TimeWindow | null>(null);
 export const activeOffset = writable<number>(0);
 export const chartMode = remember("tide-chart", ["bar", "line", "pie"] as const, "bar");
 export const chartSegmentMode = remember("tide-group", ["model", "agent", "project"] as const, "model");

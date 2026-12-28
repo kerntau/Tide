@@ -176,7 +176,6 @@
 
 <style>
   .trend-panel {
-    --session-color: light-dark(#637c9b, #adbed6);
     display: flex;
     flex-direction: column;
     flex: 1 0 clamp(212px, 32vh, 340px);
@@ -207,8 +206,8 @@
   .current { opacity: 1 }
   .key { font-size: 12px; fill: var(--secondary); font-weight: 500 }
   .column { fill: var(--wash) }
-  .fill { fill: var(--session-color); opacity: .11 }
-  .sessions { fill: none; stroke: var(--session-color); stroke-width: 1.6; stroke-linejoin: round }
-  circle { fill: var(--paper); stroke: var(--session-color); stroke-width: 2 }
+  .fill { fill: var(--tide-session); opacity: .11 }
+  .sessions { fill: none; stroke: var(--tide-session); stroke-width: 1.6; stroke-linejoin: round }
+  circle { fill: var(--paper); stroke: var(--tide-session); stroke-width: 2 }
   .tip div { justify-content: space-between; margin-top: 4px }
 </style>

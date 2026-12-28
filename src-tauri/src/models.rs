@@ -1,25 +1,20 @@
-use chrono::{Local, NaiveDate};
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock};
 
-use crate::stats::change::{ChangeStats, ModelChangeSummary};
-
-// ── Frontend payload (sent to Svelte via IPC) ──
-
-#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum UsageSource {
-    Parser,
-    Mixed,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
+/// 主窗口用量看板的本地统计结果。
+#[derive(Debug, Default, Serialize, Deserialize, Clone)]
 pub struct UsagePayload {
     pub total_cost: f64,
     /// 有用量但缺少官方单价的 Token 数，供费用卡展示计价覆盖范围。
     #[serde(default)]
     pub unpriced_tokens: u64,
+    /// 参考价已包含在合计中，单列供用户核对估算范围。
+    #[serde(default)]
+    pub reference_tokens: u64,
+    #[serde(default)]
+    pub reference_cost: f64,
     pub total_tokens: u64,
     /// 周期内有用量的去重会话数。
     pub session_count: u32,
@@ -28,7 +23,6 @@ pub struct UsagePayload {
     pub cache_read_tokens: u64,
     pub cache_write_5m_tokens: u64,
     pub cache_write_1h_tokens: u64,
-    pub web_search_requests: u64,
     pub chart_buckets: Vec<ChartBucket>,
     /// 仅汇总视图中有多种来源时返回，按时间键与模型图对齐。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -39,15 +33,12 @@ pub struct UsagePayload {
     /// 和图表一致的请求计入范围，结束秒不包含在内。
     #[serde(default)]
     pub request_window: Option<(i64, i64)>,
+    /// 用于从图表精确进入请求明细，按日历日或月分组时留空。
+    #[serde(default)]
+    pub bucket_minutes: Option<u32>,
     pub model_breakdown: Vec<ModelSummary>,
-    /// 5h period only — burn rate and projection for the official window
+    /// 近五小时才提供实时消耗速度和预估费用。
     pub active_block: Option<ActiveBlock>,
-    /// 5h period only — cost inside the official (or rolling) 5h window
-    pub five_hour_cost: f64,
-    pub last_updated: String,
-    pub from_cache: bool,
-    pub usage_source: UsageSource,
-    pub usage_warning: Option<String>,
     /// English text for the date bar, e.g. "Nov 24 – 30, 2025".
     pub period_label: String,
     /// The dates behind `period_label`, so the UI can word them in its own
@@ -55,23 +46,12 @@ pub struct UsagePayload {
     #[serde(default)]
     pub period_range: Option<PeriodRange>,
     pub has_earlier_data: bool,
-    pub change_stats: Option<ChangeStats>,
-    pub subagent_stats: Option<crate::stats::subagent::SubagentStats>,
     /// Claude/Codex cost by git project, each with its costliest sessions.
     #[serde(default)]
     pub project_stats: Option<Vec<crate::stats::project::ProjectUsage>>,
     /// `chart_buckets` split by project (`project:<root>` segment keys).
     #[serde(default)]
     pub project_chart_buckets: Option<Vec<ChartBucket>>,
-    /// Claude cost by log root, when two or more profiles have usage.
-    #[serde(default)]
-    pub profile_stats: Option<Vec<crate::stats::profile::ProfileUsage>>,
-    pub device_breakdown: Option<Vec<DeviceSummary>>,
-    pub device_chart_buckets: Option<Vec<ChartBucket>>,
-    pub provider_detected: Option<bool>,
-    /// True when Cursor remote data is still being fetched asynchronously.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub cursor_loading: bool,
 }
 
 /// How a period's dates are written; picked by `commands::period`, which also
@@ -101,46 +81,6 @@ pub struct PeriodRange {
     pub end: NaiveDate,
 }
 
-impl Default for UsagePayload {
-    fn default() -> Self {
-        Self {
-            total_cost: 0.0,
-            total_tokens: 0,
-            unpriced_tokens: 0,
-            session_count: 0,
-            input_tokens: 0,
-            output_tokens: 0,
-            cache_read_tokens: 0,
-            cache_write_5m_tokens: 0,
-            cache_write_1h_tokens: 0,
-            web_search_requests: 0,
-            chart_buckets: Vec::new(),
-            agent_chart_buckets: Vec::new(),
-            project_available: false,
-            request_window: None,
-            model_breakdown: Vec::new(),
-            active_block: None,
-            five_hour_cost: 0.0,
-            last_updated: Local::now().to_rfc3339(),
-            from_cache: false,
-            usage_source: UsageSource::Parser,
-            usage_warning: None,
-            period_label: String::new(),
-            period_range: None,
-            has_earlier_data: false,
-            change_stats: None,
-            subagent_stats: None,
-            project_stats: None,
-            project_chart_buckets: None,
-            profile_stats: None,
-            device_breakdown: None,
-            device_chart_buckets: None,
-            provider_detected: None,
-            cursor_loading: false,
-        }
-    }
-}
-
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ChartBucket {
     pub label: String,
@@ -168,6 +108,8 @@ pub(crate) struct ModelRateSummary {
     pub(crate) confirmed: u64,
     pub(crate) rate: Option<crate::monitor::pricing::Rate>,
     pub(crate) issue: Option<crate::monitor::pricing::PriceIssue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reference_model: Option<String>,
     pub(crate) count: u64,
     pub(crate) tokens: u64,
     pub(crate) cost: f64,
@@ -185,7 +127,6 @@ pub struct ModelSummary {
     pub tokens: u64,
     #[serde(default = "default_pricing_available")]
     pub pricing_available: bool,
-    pub change_stats: Option<ModelChangeSummary>,
 }
 
 fn default_pricing_available() -> bool {
@@ -200,143 +141,10 @@ pub struct ActiveBlock {
     pub is_active: bool,
 }
 
-#[derive(Debug, Serialize, Clone)]
-pub struct CalendarDay {
-    pub day: u32,
-    pub cost: f64,
-}
-
-#[derive(Debug, Serialize, Clone)]
-pub struct MonthlyUsagePayload {
-    pub year: i32,
-    pub month: u32,
-    pub days: Vec<CalendarDay>,
-    pub total_cost: f64,
-    pub usage_source: UsageSource,
-    pub usage_warning: Option<String>,
-}
-
 #[derive(Debug, Serialize, Clone, PartialEq, Eq)]
 pub struct KnownModel {
     pub display_name: String,
     pub model_key: String,
-}
-
-// ── Rate limits (from provider APIs / JSONL) ──
-
-#[derive(Debug, Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct RateLimitWindow {
-    pub window_id: String,
-    pub label: String,
-    pub utilization: f64,
-    pub resets_at: Option<String>,
-    /// Window length when the vendor reports it (Codex, Kimi).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub window_minutes: Option<u64>,
-    /// Dollar size of the pool when the vendor states it (Cursor API pool).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub budget_usd: Option<f64>,
-    /// Worked out from tracked spend and the learned plan budget
-    /// (`plan_budget::estimate_claude`), not read from the vendor.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub estimated: bool,
-}
-
-impl RateLimitWindow {
-    /// Create a window with utilization already expressed as a percentage.
-    pub fn new(
-        window_id: String,
-        label: String,
-        utilization: f64,
-        resets_at: Option<String>,
-    ) -> Self {
-        Self {
-            window_id,
-            label,
-            utilization,
-            resets_at,
-            window_minutes: None,
-            budget_usd: None,
-            estimated: false,
-        }
-    }
-
-    pub fn with_minutes(mut self, minutes: Option<u64>) -> Self {
-        self.window_minutes = minutes;
-        self
-    }
-
-    pub fn with_budget_usd(mut self, usd: Option<f64>) -> Self {
-        self.budget_usd = usd;
-        self
-    }
-}
-
-#[derive(Debug, Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct ExtraUsageInfo {
-    pub is_enabled: bool,
-    pub monthly_limit: f64,
-    pub used_credits: f64,
-    pub utilization: Option<f64>,
-}
-
-#[derive(Debug, Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct CreditsInfo {
-    pub balance: Option<f64>,
-    pub has_credits: bool,
-    pub unlimited: bool,
-    /// Usage-limit resets the account can still redeem (Codex "rate limit
-    /// reset credits"; each wipes the current windows). None when the source
-    /// does not report them.
-    pub usage_limit_resets: Option<UsageLimitResets>,
-}
-
-/// The usage-limit resets an account can still redeem.
-#[derive(Debug, Serialize, Clone, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct UsageLimitResets {
-    /// Count the provider reports; the detail list may be shorter.
-    pub available: u32,
-    /// Still-available resets, soonest expiry first.
-    pub resets: Vec<UsageLimitReset>,
-}
-
-#[derive(Debug, Serialize, Clone, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct UsageLimitReset {
-    pub title: Option<String>,
-    /// RFC 3339.
-    pub granted_at: Option<String>,
-    /// RFC 3339.
-    pub expires_at: Option<String>,
-}
-
-#[derive(Debug, Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct ProviderRateLimits {
-    pub provider: String,
-    pub plan_tier: Option<String>,
-    pub windows: Vec<RateLimitWindow>,
-    pub extra_usage: Option<ExtraUsageInfo>,
-    pub credits: Option<CreditsInfo>,
-    pub stale: bool,
-    pub error: Option<String>,
-    pub retry_after_seconds: Option<u64>,
-    pub cooldown_until: Option<String>,
-    pub fetched_at: String,
-}
-
-#[derive(Debug, Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct RateLimitsPayload {
-    pub claude: Option<ProviderRateLimits>,
-    pub codex: Option<ProviderRateLimits>,
-    pub cursor: Option<ProviderRateLimits>,
-    pub kimi: Option<ProviderRateLimits>,
-    pub gemini: Option<ProviderRateLimits>,
 }
 
 // ── Helpers ──
@@ -956,90 +764,8 @@ pub(crate) fn is_codex_model_name(raw: &str) -> bool {
     detect_model_family(raw) == ModelFamily::OpenAI
 }
 
-// ── Device usage (per-SSH-host breakdown) ──
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct DeviceModelSummary {
-    pub display_name: String,
-    pub model_key: String,
-    pub cost: f64,
-    pub tokens: u64,
-    #[serde(default = "default_pricing_available")]
-    pub pricing_available: bool,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct DeviceSummary {
-    pub device: String,
-    pub total_cost: f64,
-    pub total_tokens: u64,
-    pub model_breakdown: Vec<DeviceModelSummary>,
-    pub is_local: bool,
-    pub status: String,
-    pub last_synced: Option<String>,
-    pub error_message: Option<String>,
-    pub cost_percentage: f64,
-    pub include_in_stats: bool,
-    /// Remote server UTC offset, e.g. `"+0800"`. `None` for local device.
-    pub remote_tz: Option<String>,
-}
-
-#[derive(Debug, Serialize, Clone)]
-pub struct DeviceUsagePayload {
-    pub devices: Vec<DeviceSummary>,
-    pub total_cost: f64,
-    pub chart_buckets: Vec<ChartBucket>,
-    pub last_updated: String,
-    pub period_label: String,
-}
-
-impl Default for DeviceUsagePayload {
-    fn default() -> Self {
-        Self {
-            devices: Vec::new(),
-            total_cost: 0.0,
-            chart_buckets: Vec::new(),
-            last_updated: Local::now().to_rfc3339(),
-            period_label: String::new(),
-        }
-    }
-}
-
-// ── Display-name overrides ──────────────────────────────────────────────────
-//
-// Some CLIs log a stable *alias* rather than the real product name — Kimi Code
-// records turns under the selected config alias (`kimi-for-coding`,
-// `kimi-for-coding-highspeed`, `k3`) while the human-facing name
-// ("K2.7 Coding Highspeed") lives only in its `config.toml`. Overrides let us
-// show that real name without disturbing the normalized *key*, which pricing
-// (per-alias fallback rates) and the chart palette (`startsWith("kimi")` plus
-// the bare K-series) both depend on. Populated at startup and refreshed on
-// each archive run from the CLI's own config.
-
-static MODEL_DISPLAY_OVERRIDES: OnceLock<RwLock<HashMap<String, String>>> = OnceLock::new();
-
-/// Register display-name overrides keyed by normalized model key. Replaces any
-/// previously registered set. Keys are normalized model keys (see
-/// [`normalized_model_key`]); values are the display names to show instead.
-/// Returns whether they changed.
-pub fn set_model_display_overrides(overrides: HashMap<String, String>) -> bool {
-    let lock = MODEL_DISPLAY_OVERRIDES.get_or_init(|| RwLock::new(HashMap::new()));
-    let Ok(mut guard) = lock.write() else {
-        return false;
-    };
-    let changed = *guard != overrides;
-    *guard = overrides;
-    changed
-}
-
-fn display_override_for(model_key: &str) -> Option<String> {
-    let guard = MODEL_DISPLAY_OVERRIDES.get()?.read().ok()?;
-    guard.get(model_key).cloned()
-}
-
 pub fn known_model_from_raw(raw: &str) -> KnownModel {
     let (display_name, model_key) = normalize_model(raw);
-    let display_name = display_override_for(&model_key).unwrap_or(display_name);
     KnownModel {
         display_name,
         model_key,

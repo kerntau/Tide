@@ -4,64 +4,55 @@ import { formatCompact, formatTokens } from "../utils/tokenCount.js";
 import { fmtAgo } from "../monitor/types.js";
 import { modelRoute, priceBand } from "../monitor/requestLog.js";
 import type { RequestRow } from "../monitor/types.js";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { get } from "svelte/store";
-import { settings, normalizeSettings } from "../stores/settings.js";
-import { formatDuration, formatPeriodLabel, formatRelativeTimestamp, formatResetsIn, formatTimeAgo } from "../utils/format.js";
-import {
-  CATALOG,
-  applyLanguage,
-  detectSystemLocale,
-  getMessages,
-  locale,
-  resolveLocale,
-  tr,
-} from "./index.js";
+import { formatPeriodLabel } from "../utils/format.js";
+import { changeLanguage, initLanguage, locale } from "./language.js";
+import { CATALOG, tr } from "./index.js";
 
-afterEach(() => {
-  settings.set(normalizeSettings());
-  vi.unstubAllGlobals();
-  vi.useRealTimers();
+const stored = new Map<string, string>();
+beforeEach(() => {
+  stored.clear();
+  vi.stubGlobal("document", { documentElement: { lang: "" } });
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => stored.set(key, value),
+  });
 });
 
-describe("i18n locale resolution and reactive store", () => {
-  it("maps every Chinese system locale, Traditional included, to zh-Hans", () => {
-    for (const tag of ["zh", "zh-CN", "zh-SG", "zh-Hans-CN", "zh-TW", "zh-HK", "zh-MO", "zh-Hant-TW"]) {
-      expect(detectSystemLocale(tag)).toBe("zh-Hans");
-    }
-    expect(detectSystemLocale("en-US")).toBe("en");
-    expect(detectSystemLocale("ja-JP")).toBe("en");
-    expect(detectSystemLocale(null)).toBe("en");
+afterEach(() => {
+  changeLanguage("zh-Hans");
+  vi.unstubAllGlobals();
+});
+
+describe("桌面与悬浮球语言偏好", () => {
+  it("主动切换会保存语言并同步更新页面和看板", () => {
+    changeLanguage("en");
+    expect(stored.get("tide-language")).toBe("en");
+    expect(document.documentElement.lang).toBe("en");
+    expect(get(tr).popover.tabToday).toBe("Today");
+    changeLanguage("zh-Hans");
+    expect(document.documentElement.lang).toBe("zh-Hans");
+    expect(get(tr).popover.tabToday).toBe("今日");
   });
 
-  it("resolves explicit language overrides and auto fallback", () => {
-    expect(resolveLocale("zh-Hans", "en-US")).toBe("zh-Hans");
-    expect(resolveLocale("en", "zh-CN")).toBe("en");
-    expect(resolveLocale("auto", "zh-CN")).toBe("zh-Hans");
-    expect(resolveLocale("auto", "en-US")).toBe("en");
-  });
-
-  it("derives reactive locale and tr messages from the settings store", () => {
-    settings.set(normalizeSettings({ language: "zh-Hans" }));
-    expect(get(locale)).toBe("zh-Hans");
-    expect(get(tr).settings.title).toBe("设置");
-    expect(get(tr).settings.language).toBe("界面语言");
-
-    settings.set(normalizeSettings({ language: "en" }));
+  it("启动读取已保存语言，跨窗变更只处理语言和清空事件", () => {
+    const events = new EventTarget();
+    vi.stubGlobal("window", events);
+    const signal = (key: string | null) => events.dispatchEvent(Object.assign(new Event("storage"), { key }));
+    stored.set("tide-language", "en");
+    initLanguage();
     expect(get(locale)).toBe("en");
-    expect(get(tr).settings.title).toBe("Settings");
-    expect(get(tr).settings.language).toBe("Language");
-  });
-
-  it("updates document.documentElement.lang via applyLanguage", () => {
-    const root = { lang: "" };
-    vi.stubGlobal("document", { documentElement: root });
-
-    expect(applyLanguage("zh-Hans", "en-US")).toBe("zh-Hans");
-    expect(root.lang).toBe("zh-Hans");
-
-    expect(applyLanguage("en", "zh-CN")).toBe("en");
-    expect(root.lang).toBe("en");
+    stored.set("tide-language", "zh-Hans");
+    signal("desktop-theme");
+    expect(get(locale)).toBe("en");
+    signal("tide-language");
+    expect(get(locale)).toBe("zh-Hans");
+    changeLanguage("en");
+    stored.clear();
+    signal(null);
+    expect(get(locale)).toBe("zh-Hans");
+    expect(stored.size).toBe(0);
   });
 });
 
@@ -87,13 +78,6 @@ function leaves(node: unknown, prefix = ""): Map<string, Leaf> {
   }
   return out;
 }
-
-/** Full paths whose zh-Hans value may equal the English one (endonyms, brand names, codes). */
-const SAME_AS_EN_ALLOWED = new Set<string>([
-  "settings.langZhHans", // each language's own name: "中文"
-  "settings.langEn", // "EN"
-  "onboarding.cursor", // product name: "Cursor IDE"
-]);
 
 describe("i18n catalogs", () => {
   const en = leaves(CATALOG.en);
@@ -123,53 +107,17 @@ describe("i18n catalogs", () => {
 
   it("translate every zh-Hans string instead of copying the English", () => {
     const copied = [...zh]
-      .filter(([path, value]) => typeof value === "string" && value === en.get(path) && !SAME_AS_EN_ALLOWED.has(path))
+      .filter(([path, value]) => typeof value === "string" && value === en.get(path))
       .map(([path]) => path);
     expect(copied).toEqual([]);
-  });
-
-  it("keeps the allowlist pointing at real paths", () => {
-    expect([...SAME_AS_EN_ALLOWED].filter((p) => !en.has(p))).toEqual([]);
-  });
-});
-
-// ── Relative time ───────────────────────────────────────────────────
-
-describe("relative time words come from the catalog", () => {
-  const EN = getMessages("en");
-  const ZH = getMessages("zh-Hans");
-  const now = Date.parse("2026-11-30T12:00:00Z");
-
-  it("formatRelativeTimestamp", () => {
-    expect(formatRelativeTimestamp(null, EN, now)).toBe("never");
-    expect(formatRelativeTimestamp(null, ZH, now)).toBe("从未");
-    expect(formatRelativeTimestamp("2026-11-30T11:59:30Z", EN, now)).toBe("just now");
-    expect(formatRelativeTimestamp("2026-11-30T11:59:30Z", ZH, now)).toBe("刚刚");
-    expect(formatRelativeTimestamp("2026-11-30T11:55:00Z", EN, now)).toBe("5m ago");
-    expect(formatRelativeTimestamp("2026-11-30T11:55:00Z", ZH, now)).toBe("5分钟前");
-    expect(formatRelativeTimestamp("2026-11-30T09:00:00Z", EN, now)).toBe("3h ago");
-    expect(formatRelativeTimestamp("2026-11-28T12:00:00Z", EN, now)).toBe("2d ago");
-    expect(formatRelativeTimestamp("2026-11-28T12:00:00Z", ZH, now)).toBe("2天前");
-  });
-
-  it("formatTimeAgo keeps the exact pre-i18n English output", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(now);
-    expect(formatTimeAgo("2026-11-30T11:59:58Z", EN)).toBe("just now");
-    expect(formatTimeAgo("2026-11-30T11:59:30Z", EN)).toBe("30s ago");
-    expect(formatTimeAgo("2026-11-30T11:55:00Z", EN)).toBe("5m ago");
-    expect(formatTimeAgo("2026-11-30T10:00:00Z", EN)).toBe("2h ago");
-    expect(formatTimeAgo("2026-11-30T11:59:58Z", ZH)).toBe("刚刚");
-    expect(formatTimeAgo("2026-11-30T11:59:30Z", ZH)).toBe("30秒前");
-    expect(formatTimeAgo("2026-11-30T11:55:00Z", ZH)).toBe("5分钟前");
   });
 });
 
 // ── Date bar ────────────────────────────────────────────────────────
 
 describe("date bar text comes from period_range", () => {
-  const EN = getMessages("en");
-  const ZH = getMessages("zh-Hans");
+  const EN = CATALOG.en;
+  const ZH = CATALOG["zh-Hans"];
   const label = (kind: "day" | "span" | "month" | "year" | "range", start: string, end: string, t = EN) =>
     formatPeriodLabel({ period_label: "(rust)", period_range: { kind, start, end } }, t);
 
@@ -209,63 +157,9 @@ describe("date bar text comes from period_range", () => {
   });
 });
 
-describe("rate-limit words", () => {
-  const EN = getMessages("en");
-  const ZH = getMessages("zh-Hans");
-
-  it("words durations per locale", () => {
-    const ms = (3 * 24 * 60 + 4 * 60) * 60_000;
-    expect(formatDuration(ms, EN)).toBe("3d 4h");
-    expect(formatDuration(ms, ZH)).toBe("3天4小时");
-    expect(formatDuration(ms)).toBe("3d 4h");
-    const soon = new Date(Date.now() + 90 * 60_000 - 1000).toISOString();
-    expect(formatResetsIn(soon, ZH)).toBe("1小时30分钟后重置");
-  });
-
-  it("keeps English window names and words them in Chinese", () => {
-    const zh = ZH.rateLimits.windowLabel;
-    expect(EN.rateLimits.windowLabel("Session (5hr)")).toBe("Session (5hr)");
-    expect(zh("Session (5hr)")).toBe("5小时会话");
-    expect(zh("Weekly (7 day)")).toBe("总额度");
-    expect(zh("Weekly Fable")).toBe("Fable 额度");
-    expect(zh("Weekly · Opus")).toBe("Opus 额度");
-    expect(zh("Weekly limit")).toBe("总额度");
-    expect(zh("Bonus Pool (1d)")).toBe("奖励额度（1天）");
-    expect(zh("Secondary (1d 10h)")).toBe("次额度（1天10小时）");
-    expect(zh("Claude & GPT (Weekly)")).toBe("Claude & GPT（总额度）");
-    expect(zh("Gemini (5h)")).toBe("Gemini（5小时）");
-    expect(zh("Gemini 4 Hydrogen (High)")).toBe("Gemini 4 Hydrogen（High）");
-    expect(ZH.rateLimits.budgetUnit("wk")).toBe("周");
-    expect(ZH.rateLimits.budgetUnit("5h")).toBe("5小时");
-    expect(ZH.rateLimits.budgetUnit("hr")).toBe("小时");
-  });
-
-  it("words the remaining window names", () => {
-    const zh = ZH.rateLimits.windowLabel;
-    expect(zh("API")).toBe("API");
-    expect(zh("API ($20 included)")).toBe("API（含 $20）");
-    expect(zh("API (€64.40 included)")).toBe("API（含 €64.40）");
-    expect(zh("Usage")).toBe("用量");
-    expect(zh("Weekly OAuth Apps")).toBe("OAuth 应用额度");
-    expect(zh("Seven Day Sonnet 4 5")).toBe("Sonnet 4 5 额度");
-    expect(zh("Seven Day Overage Included")).toBe("Seven Day Overage Included");
-    expect(zh("Gemini (Daily)")).toBe("Gemini（每日）");
-  });
-
-  it("words the forecast confidence and keeps unknown values", () => {
-    const at = "Dec 26";
-    expect(EN.rateLimits.resetForecast(10, 20)).toEqual(["Reset odds", "24h 10%", "48h 20%"]);
-    expect(ZH.rateLimits.resetForecast(10, 20)).toEqual(["重置概率", "24小时 10%", "48小时 20%"]);
-    expect(EN.rateLimits.resetForecastTitle(10, 20, at, "low")).toContain("Confidence: low");
-    expect(ZH.rateLimits.resetForecastTitle(10, 20, at, "low")).toContain("可信度：低");
-    expect(ZH.rateLimits.resetForecastTitle(10, 20, at, "High")).toContain("可信度：高");
-    expect(ZH.rateLimits.resetForecastTitle(10, 20, at, "0.4")).toContain("可信度：0.4");
-  });
-});
-
 describe("chart bucket labels", () => {
-  const EN = getMessages("en").chart.bucketLabel;
-  const ZH = getMessages("zh-Hans").chart.bucketLabel;
+  const EN = CATALOG.en.chart.bucketLabel;
+  const ZH = CATALOG["zh-Hans"].chart.bucketLabel;
 
   it("keeps the English label from Rust", () => {
     expect(EN("3PM", "15")).toBe("3PM");
@@ -293,12 +187,12 @@ describe("chart bucket labels", () => {
 
 describe("chart shareAria", () => {
   it("words pie chart shareAria for both cost and token modes", () => {
-    const en = getMessages("en").chart;
-    const zh = getMessages("zh-Hans").chart;
+    const en = CATALOG.en.chart;
+    const zh = CATALOG["zh-Hans"].chart;
     expect(en.shareAria(false, en.nounModel)).toBe("Cost share by model");
     expect(en.shareAria(true, en.nounProject)).toBe("Token share by project");
     expect(zh.shareAria(false, zh.nounModel)).toBe("按模型的费用占比");
-    expect(zh.shareAria(true, zh.nounDevice)).toBe("按设备的 Token 占比");
+    expect(zh.shareAria(true, zh.nounProject)).toBe("按项目的 Token 占比");
   });
 });
 
@@ -318,7 +212,7 @@ describe("桌面版双语显示", () => {
     const rate = { tier: "standard", threshold: 200000, service: "fast" } as RequestRow["rate"];
     const route = { requested: "模型甲", actual: "模型乙" } as RequestRow;
     expect(formatTokens(1_650_000_000)).toBe("16.5亿");
-    settings.set(normalizeSettings({ language: "en" }));
+    changeLanguage("en");
     expect(msg("{0} 个活跃会话", 1)).toBe("1 active session");
     expect(msg("{0} 个活跃会话", 2)).toBe("2 active sessions");
     expect(formatCompact(999_980)).toBe("1M");
@@ -328,7 +222,7 @@ describe("桌面版双语显示", () => {
     expect(modelRoute(route)[0]).toEqual({ label: "Requested model", model: "模型甲" });
     expect(localModelLabel("模型甲 · 未知供应商")).toBe("模型甲 · Unknown provider");
     expect(alertText({ kind: "no_activity" })).toContain("10 minutes");
-    settings.set(normalizeSettings());
+    changeLanguage("zh-Hans");
     expect(priceBand(rate)).toBe("短上下文 · 快速");
     expect(msg("{0} 个活跃会话", 2)).toBe("2 个活跃会话");
   });

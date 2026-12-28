@@ -18,7 +18,6 @@
   import MonitorViews from "./lib/monitor/MonitorViews.svelte";
   import Icon from "./lib/monitor/Icon.svelte";
   import { activeProvider } from "./lib/stores/usage";
-  import { settings } from "./lib/stores/settings";
   import { setCurrency, setRates } from "./lib/utils/format";
   import { formatCompact } from "./lib/monitor/requestLog";
   import { AGENT_NAMES, CNY_RATE, fmtInt, fmtTime, totalTokens, type Currency, type Snapshot, type RequestWindow } from "./lib/monitor/types";
@@ -110,7 +109,6 @@
   $effect.pre(() => {
     document.documentElement.dataset.theme = theme;
     setCurrency(currency);
-    settings.update((current) => ({ ...current, theme, currency }));
   });
 
   $effect(() => {
@@ -212,7 +210,7 @@
       { title: msg("管理 Agent"), group: msg("显示与偏好"), icon: "filters", terms: "选择来源 设置 settings sources", run: () => manager.open() },
       { title: splitProviders ? msg("合并同名模型") : msg("按供应商区分模型"), group: msg("显示与偏好"), icon: "models", run: toggleGrouping },
       { title: ball ? msg("隐藏悬浮球") : msg("显示悬浮球"), group: msg("显示与偏好"), icon: "activity", run: () => void toggleBall(!ball) },
-      { title: languageAction, group: msg("显示与偏好"), icon: "globe", terms: "语言 language 中文 English", run: switchLanguage },
+      { title: languageAction, group: msg("显示与偏好"), icon: "languages", terms: "语言 language 中文 English", run: switchLanguage },
       { title: themeLabel, group: msg("显示与偏好"), icon: theme === "dark" ? "sun" : "moon", terms: "外观 主题 theme appearance", run: toggleTheme },
       { title: currency === "CNY" ? msg("费用显示为美元") : msg("费用显示为人民币"), group: msg("显示与偏好"),
         icon: "coins", terms: "币种 CNY USD", run: () => switchCurrency(currency === "CNY" ? "USD" : "CNY") },
@@ -569,7 +567,6 @@
 <style>
   .desktop {
     --gutter: clamp(12px, 1.3vw, 22px);
-    --highlight: var(--tide);
     --status-h: 30px;
     --tool-height: 30px;
     display: grid;
@@ -609,7 +606,7 @@
     border: 1px solid transparent;
   }
   .filtered {
-    color: var(--highlight);
+    color: var(--tide);
     border-color: color-mix(in srgb, currentColor 25%, transparent);
     background: color-mix(in srgb, currentColor 8%, transparent);
   }
@@ -662,7 +659,7 @@
   footer { gap: 6px; font-size: 11.5px; border-top: 1px solid var(--border); }
   footer button { height: 24px; padding: 0 8px; border-radius: 5px; }
   footer button :global(svg) { color: var(--t3); }
-  footer button:hover :global(svg), .rate :global(svg) { color: var(--highlight); }
+  footer button:hover :global(svg), .rate :global(svg) { color: var(--tide); }
   .update { gap: 5px; }
   .totals { gap: 10px; margin-left: auto; margin-right: -8px; }
   .history { gap: 4px; }
@@ -676,11 +673,11 @@
     background: var(--border);
   }
   time { font-weight: 400; color: var(--t3); }
-  i { width: 6px; height: 6px; border-radius: 50%; color: var(--ch-plus); background: currentColor; box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 12%, transparent); }
-  .failed, .failed i { color: var(--ch-minus); }
+  i { width: 6px; height: 6px; border-radius: 50%; color: var(--tide); background: currentColor; box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 12%, transparent); }
+  .failed, .failed i { color: var(--tide-danger); }
   .importing { gap: 7px; margin-inline: 8px; }
-  .importing progress { width: 62px; height: 6px; accent-color: var(--highlight); }
-  .warnings { color: light-dark(#93610c, #e8b168); gap: 4px; }
+  .importing progress { width: 62px; height: 6px; accent-color: var(--tide); }
+  .warnings { color: var(--tide-warning); gap: 4px; }
   .warnings :global(svg) { transform: rotate(180deg); color: inherit; }
   #sample-warnings {
     position: fixed;

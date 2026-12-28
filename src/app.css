@@ -14,14 +14,7 @@
   --t3: var(--tide-muted);
   --t4: light-dark(rgb(24 25 31 / 50%), rgb(247 248 252 / 46%));
   --accent: var(--tide);
-  --ch-plus: var(--tide);
-  --ch-minus: light-dark(#b33232, #f68c8c);
-  --scope-main: light-dark(#0005, #fff6);
   --scope-sub: light-dark(#0003, #fff3);
-  --comp-code: light-dark(#4f8a6e, #6fa98c);
-  --comp-docs: light-dark(#8c7a4e, #c8a977);
-  --comp-config: light-dark(#6b6aa0, #8c8ab8);
-  --comp-other: light-dark(#0004, #fff4);
   --fs-fine: 11px;
   --fs-small: 12px;
   --fs-label: 12.5px;
@@ -30,7 +23,6 @@
   --fs-title: 15px;
   --t-fast: 120ms;
   --t-normal: 170ms;
-  --t-slow: 230ms;
   --ease-out: cubic-bezier(.2, 0, 0, 1);
   --tabbar-radius: var(--tide-control);
   --tabbar-inset: 3px;
@@ -137,7 +129,7 @@ dialog.tide-prompt::backdrop { background: light-dark(#15233e42, #0008); }
   img { border-radius: 26%; box-shadow: 0 1px 5px #0b122520; }
   h2 { font-size: 16px; font-weight: 600; }
   p { color: var(--t2); margin: 12px 0 0; text-wrap: pretty; }
-  [role="alert"] { color: light-dark(#ad322c, #ffb0a7); overflow-wrap: anywhere; }
+  [role="alert"] { color: var(--tide-danger); overflow-wrap: anywhere; }
   footer { margin-top: 21px; justify-content: flex-end; }
   button {
     padding: 5px 13px;
@@ -152,7 +144,7 @@ dialog.tide-prompt::backdrop { background: light-dark(#15233e42, #0008); }
   }
   .exit { margin-right: auto; margin-left: -8px; padding-inline: 8px; background: none; border-color: transparent; color: var(--t2); }
   button:enabled:hover { background: var(--surface-hover); }
-  .exit:enabled:hover { color: light-dark(#ad322c, #ffb0a7); }
+  .exit:enabled:hover { color: var(--tide-danger); }
   .primary { background: var(--tide); color: var(--tide-on); border-color: transparent; }
   .primary:enabled:hover { background: color-mix(in srgb, var(--tide) 89%, var(--t1)); }
   button:focus-visible { outline: 2px solid var(--tide); outline-offset: 2px; }

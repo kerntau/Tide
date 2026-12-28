@@ -1,24 +1,19 @@
 <script lang="ts">
-  import { msg } from "../i18n/desktop.js";
   import type { UsagePeriod } from "../types/index.js";
   import { periodTabs } from "../views/periodMode.js";
-  import { settings } from "../stores/settings.js";
   import { tr } from "../i18n/index.js";
 
   interface Props {
-    active: UsagePeriod;
+    active: UsagePeriod | null;
     onChange: (period: UsagePeriod) => void;
   }
   let { active, onChange }: Props = $props();
 
-  let tabs = $derived(periodTabs($settings.rollingPeriods, $tr).map((tab) =>
-    tab.value === "5h" ? { ...tab, label: msg("近 5 小时") } : tab,
-  ));
-
+  let tabs = $derived(periodTabs($tr));
   let activeIdx = $derived(Math.max(tabs.findIndex((t) => t.value === active), 0));
 </script>
 
-<div class="tabbar tabs" style:--segments={tabs.length} style:--index={activeIdx}>
+<div class="tabbar tabs" class:inactive={!active} style:--segments={tabs.length} style:--index={activeIdx}>
   {#each tabs as tab}
     <button
       class:on={active === tab.value}
@@ -33,6 +28,7 @@
 
 <style>
   .tabs { width: min(100%, clamp(390px, 35vw, 480px)); }
+  .tabs.inactive::before { opacity: 0; }
   button {
     position: relative;
     flex: 1;

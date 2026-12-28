@@ -45,42 +45,13 @@ export function convertCost(value: number): number {
 
 /** 按当前显示币种和汇率格式化看板金额。 */
 export function formatCost(value: number): string {
-  const symbol = CURRENCY_SYMBOLS[activeCurrency] ?? "$";
-  const converted = value * rateFor(activeCurrency);
+  const symbol = currencySymbol();
+  const converted = convertCost(value);
   if (activeCurrency === "JPY") {
     return `${symbol}${Math.round(converted)}`;
   }
   if (converted > 0 && converted < 0.005) return "<" + symbol + "0.01";
   return symbol + formatPriceAmount(converted);
-}
-
-/**
- * Credit / spend-limit amounts: thousands separators, and no cents when the
- * converted amount lands on a whole unit. The whole-or-not decision has to
- * happen after conversion — $70 is round, €64.40 is not.
- *
- * Mirrors `format_auto` in `src-tauri/src/usage/money.rs`, which does the same
- * job for the labels Rust builds.
- */
-export function formatCreditAmount(value: number): string {
-  const symbol = CURRENCY_SYMBOLS[activeCurrency] ?? "$";
-  const converted = value * rateFor(activeCurrency);
-  const isWhole = Math.abs(converted - Math.round(converted)) < 0.005;
-  const digits = isWhole || activeCurrency === "JPY" ? 0 : 2;
-  return `${symbol}${converted.toLocaleString("en-US", {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  })}`;
-}
-
-/** "$1,500–2,200": both ends in the display currency, 2 significant figures. */
-export function formatCostRange(lowUsd: number, highUsd: number): string {
-  const symbol = CURRENCY_SYMBOLS[activeCurrency] ?? "$";
-  const rate = rateFor(activeCurrency);
-  const [lo, hi] = [lowUsd, highUsd].map((v) =>
-    Number((v * rate).toPrecision(2)).toLocaleString("en-US"),
-  );
-  return lo === hi ? `${symbol}${lo}` : `${symbol}${lo}–${hi}`;
 }
 
 export function formatModelCost(
@@ -98,24 +69,6 @@ export function formatModelCost(
 }
 
 export { formatTokens, formatCompact as formatAxisTokens } from "./tokenCount.js";
-
-/** Short past offset from now, e.g. "5m ago" (footer, synced devices). */
-export function formatTimeAgo(isoString: string, t: Messages, now = Date.now()): string {
-  const seconds = Math.floor((now - new Date(isoString).getTime()) / 1000);
-  if (seconds < 5) return t.time.justNow;
-  if (seconds < 60) return t.time.secondsAgo(seconds);
-  if (seconds < 3600) return t.time.minutesAgo(Math.floor(seconds / 60));
-  return t.time.hoursAgo(Math.floor(seconds / 3600));
-}
-
-/** Keep the footer's ten-second cadence only while it shows seconds. Once it
- * shows minutes or hours, sleep until the displayed number actually changes. */
-export function nextTimeAgoUpdate(ageMs: number): number | null {
-  if (!Number.isFinite(ageMs)) return null;
-  if (ageMs < 0) return 10_000;
-  const unit = ageMs < 60_000 ? 10_000 : ageMs < 3_600_000 ? 60_000 : 3_600_000;
-  return unit - ageMs % unit;
-}
 
 /** `YYYY-MM-DD` as parts, or null unless it names a real calendar date. */
 function dateParts(iso: string): DateParts | null {
@@ -157,51 +110,6 @@ export function formatPeriodLabel(
   }
 }
 
-/** Nullable timestamp relative to `now`, e.g. "Last Checked" in Settings. */
-export function formatRelativeTimestamp(
-  iso: string | null,
-  t: Messages,
-  now: number = Date.now(),
-): string {
-  if (!iso) return t.time.never;
-  const diff = Math.max(0, now - new Date(iso).getTime());
-  if (diff < 60_000) return t.time.justNow;
-  if (diff < 3_600_000) return t.time.minutesAgo(Math.floor(diff / 60_000));
-  if (diff < 86_400_000) return t.time.hoursAgo(Math.floor(diff / 3_600_000));
-  return t.time.daysAgo(Math.floor(diff / 86_400_000));
-}
-
-export function formatResetsIn(isoString: string | null, t: Messages = en): string {
-  if (!isoString) return "";
-  const ms = new Date(isoString).getTime() - Date.now();
-  if (ms <= 0) return t.time.resetting;
-  return t.time.resetsIn(formatDuration(ms, t));
-}
-
-export function formatDuration(ms: number, t: Messages = en): string {
-  if (ms <= 0) return "";
-  const u = t.time.units;
-  const totalMinutes = Math.ceil(ms / 60_000);
-  const units = [
-    [u.w, Math.floor(totalMinutes / 10_080)],
-    [u.d, Math.floor((totalMinutes % 10_080) / 1_440)],
-    [u.h, Math.floor((totalMinutes % 1_440) / 60)],
-    [u.m, totalMinutes % 60],
-  ] as const;
-  const parts = units
-    .filter(([, value]) => value > 0)
-    .slice(0, 3)
-    .map(([unit, value]) => `${value}${unit}`);
-  return t.time.joinUnits(parts);
-}
-
-export function formatRetryIn(isoString: string | null, now = Date.now(), t: Messages = en): string {
-  if (!isoString) return "";
-  const ms = new Date(isoString).getTime() - now;
-  if (ms <= 0) return t.time.retrying;
-  return t.time.retryIn(formatDuration(ms, t));
-}
-
 function hashString(value: string): number {
   let hash = 0;
   for (let i = 0; i < value.length; i += 1) {
@@ -210,10 +118,7 @@ function hashString(value: string): number {
   return hash;
 }
 
-// ── Device colors ──
-// Palette chosen to be visually distinct from model colors and from each other.
-// Deterministic: same alias always maps to the same color.
-const DEVICE_COLOR_PALETTE = [
+const PROJECT_COLORS = [
   "#6366f1", // indigo
   "#f59e0b", // amber
   "#10b981", // emerald
@@ -226,111 +131,9 @@ const DEVICE_COLOR_PALETTE = [
   "#a855f7", // purple
 ];
 
-export function deviceColor(alias: string): string {
-  const idx = hashString(alias) % DEVICE_COLOR_PALETTE.length;
-  return DEVICE_COLOR_PALETTE[idx];
-}
-
 /** 图表和明细共用项目配色，未归属项目用中性色。 */
 export function projectColor(key: string): string {
-  return key === "project:none" ? "#9a9a9a" : deviceColor(key);
-}
-
-// ── Device display names ──
-// A device's raw name (`DeviceSummary.device` / a chart segment's device key)
-// doubles as its identity — used for color, selection, sync, and IPC — so it is
-// never mutated. These helpers derive a friendlier *display* string only:
-//   • drop a trailing OS-style parenthetical, e.g. "My Mac (macOS)" → "My Mac"
-//   • turn "-" into spaces, e.g. "AWS-RustDesk" → "AWS RustDesk"
-// When two distinct devices would collapse to the same display string, the
-// parenthetical is kept on both so they stay distinguishable.
-
-const DEVICE_TRAILING_PARENS = /\s*\(([^()]*)\)\s*$/;
-const DEVICE_HASH_SUFFIX = /(?:[-\s]+)[0-9a-fA-F]{8}$/;
-const DEVICE_OS_SUFFIX = /(?:[-\s]+)(macOS|Windows|Linux)$/i;
-
-type DeviceNameInfo = {
-  base: string;
-  paren: string | null;
-  slugLike: boolean;
-};
-
-function normalizeDeviceIdentity(value: string): string {
-  return value.replace(/\s+/g, " ").trim().toLocaleLowerCase();
-}
-
-function capitalizeFirstWord(value: string): string {
-  return value.replace(/[A-Za-z]/, (letter) => letter.toLocaleUpperCase());
-}
-
-function deviceNameInfo(raw: string): DeviceNameInfo {
-  const trimmed = raw.trim();
-  const paren = deviceNameParen(trimmed);
-  let stem = trimmed.replace(DEVICE_TRAILING_PARENS, "");
-  const hadHash = DEVICE_HASH_SUFFIX.test(stem);
-  stem = stem.replace(DEVICE_HASH_SUFFIX, "");
-  const hadOsSuffix = !paren && DEVICE_OS_SUFFIX.test(stem);
-  stem = stem.replace(DEVICE_OS_SUFFIX, "");
-
-  const spaced = stem.replace(/-/g, " ").replace(/\s+/g, " ").trim();
-  const slugLike = hadHash || hadOsSuffix;
-  const base = spaced || trimmed;
-  return {
-    base: slugLike ? capitalizeFirstWord(base) : base,
-    paren,
-    slugLike,
-  };
-}
-
-function deviceNameBase(raw: string): string {
-  return deviceNameInfo(raw).base;
-}
-
-function deviceNameParen(raw: string): string | null {
-  const inner = raw.match(DEVICE_TRAILING_PARENS)?.[1]?.trim();
-  return inner ? inner : null;
-}
-
-/** Friendly display form of a single device name (no collision awareness). */
-export function formatDeviceName(raw: string): string {
-  return deviceNameBase(raw);
-}
-
-/** Stable key for deciding whether two raw device aliases represent one device. */
-export function deviceIdentityKey(raw: string): string {
-  const info = deviceNameInfo(raw);
-  if (info.paren) return normalizeDeviceIdentity(raw.replace(/-/g, " "));
-  return normalizeDeviceIdentity(info.base);
-}
-
-/**
- * Map each raw device name to its display name. When several distinct raw names
- * share the same base form, the parenthetical (e.g. the OS) is kept so the
- * collided devices stay distinguishable; a collided name with no parenthetical
- * falls back to its raw form.
- */
-export function deviceDisplayNames(rawNames: Iterable<string>): Map<string, string> {
-  const names = Array.from(new Set(rawNames));
-  const baseCounts = new Map<string, number>();
-  for (const raw of names) {
-    const base = deviceNameBase(raw);
-    baseCounts.set(base, (baseCounts.get(base) ?? 0) + 1);
-  }
-  const out = new Map<string, string>();
-  for (const raw of names) {
-    const info = deviceNameInfo(raw);
-    const base = info.base;
-    if ((baseCounts.get(base) ?? 0) > 1) {
-      if (info.slugLike) {
-        out.set(raw, base);
-      } else {
-        out.set(raw, info.paren ? `${base} (${info.paren})` : raw);
-      }
-    } else {
-      out.set(raw, base);
-    }
-  }
-  return out;
+  return key === "project:none" ? "#9a9a9a" : PROJECT_COLORS[hashString(key) % PROJECT_COLORS.length];
 }
 
 // ── Model colors ──

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ToolbarChoice from "../components/ToolbarChoice.svelte";
   import EffortBadge from "./EffortBadge.svelte";
   import PriceTier from "./PriceTier.svelte";
   import RequestLink from "./RequestLink.svelte";
@@ -82,14 +83,12 @@
       </p>
     </div>
     {#if choices.length > 1 || pinned}
-      <select class="focus" aria-label={agent.name + msg(" 固定会话")} value={pinned?.id ?? ""}
-        title={pinned ? msg("固定展示该会话的请求、缓存和趋势") : msg("跟随最新会话，趋势统计该 Agent 全部会话")}
-        onchange={event => pinnedId = event.currentTarget.value}>
-        <option value="">{msg("跟随最新会话")}</option>
-        {#each choices as row (row.id)}
-          <option value={row.id}>{row.project || modelName(row.model) || msg("会话")} · {row.id.slice(0, 8)}</option>
-        {/each}
-      </select>
+      <ToolbarChoice id={"session-" + agent.id} filter="session" title={agent.name + msg(" 固定会话")} value={pinned?.id ?? ""}
+        hint={pinned ? msg("固定展示该会话的请求、缓存和趋势") : msg("跟随最新会话，趋势统计该 Agent 全部会话")}
+        options={[{ id: "", label: msg("跟随最新会话") }, ...choices.map(row => ({
+          id: row.id, label: (row.project || modelName(row.model) || msg("会话")) + " · " + row.id.slice(0, 8),
+        }))]}
+        onSelect={id => pinnedId = id} />
     {/if}
     {#if idle}
       <button class="action" aria-expanded={expanded} onclick={() => showIdle = !showIdle}>{expanded ? msg("收起") : msg("展开")}<Icon name="down" size={14} /></button>
@@ -126,7 +125,7 @@
             <i class="fresh" style:width={input ? (cache!.input / input) * 100 + '%' : '0%'}></i>
             <i class="write" style:width={input ? (cache!.cache_write / input) * 100 + '%' : '0%'}></i>
           </div>
-          <b class={{ green: hit != null }}>{cache ? hitRate(cache) : '—'}</b>
+          <b class:cache-hit={hit != null}>{cache ? hitRate(cache) : '—'}</b>
         </div>
         <div class="breakdown">
           <span><i class="read"></i>{msg("缓存读取")} <b>{cache?.messages ? fmtInt(cache.cache_read) : '—'}</b></span>
@@ -139,7 +138,7 @@
         </div>
         {#if context}
           <div class="gauge">
-            <div class="track"><i class={ratio >= .9 ? 'write' : 'fresh'} style:width={Math.min(100, ratio * 100) + '%'}></i></div>
+            <div class="track"><i class="context-fill" class:near-limit={ratio >= .9} style:width={Math.min(100, ratio * 100) + '%'}></i></div>
             <b>{fmtPercent(ratio)}</b>
           </div>
           <p class="remaining">{msg("剩余 {0} Token", fmtInt(Math.max(0, context.limit - context.used)))} · {last?.project || last?.id.slice(0, 8)}</p>
@@ -159,7 +158,7 @@
     <span>{agent.name} {msg("今日")} <b>{fmtCost(agent.today.cost, currency)}</b></span>
     {#if sessions.length && expanded}
       <button class="action" aria-expanded={sessionsOpen} onclick={() => showSessions = !sessionsOpen}>
-        {idle ? msg("近期会话") : msg("活跃会话")} · {sessions.length} <Icon name="down" size={14} />
+        {idle ? msg("近期会话") : sessions.length === agent.sessions ? msg("活跃会话") : msg("会话列表")} · {sessions.length} <Icon name="down" size={14} />
       </button>
     {/if}
   </footer>
@@ -195,10 +194,10 @@
 </article>
 
 <style>
-  article { --accent: var(--agent-color, var(--tide)); display: flex; flex-direction: column; container-type: inline-size; --pad: clamp(11px, 1.2cqw, 16px); font-size: 13px }
+  article { display: flex; flex-direction: column; container-type: inline-size; --pad: clamp(11px, 1.2cqw, 16px); font-size: 13px }
   article.fullWidth { grid-column: 1 / -1 }
   header, footer, .identity, .action, .label, .gauge, .track, .breakdown, .breakdown span { display: flex; align-items: center }
-  header { gap: 9px; padding: 9px var(--pad); position: relative }
+  header { --filter-width: min(230px, 31cqw); gap: 9px; padding: 9px var(--pad); position: relative }
   h3, h4 { margin: 0; font-weight: 620 }
   h3 { font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis }
   h4 { font-size: 13px }
@@ -212,7 +211,6 @@
   @media (prefers-reduced-motion: no-preference) {
     .action :global(svg) { transition: transform var(--t-fast) var(--ease-out) }
   }
-  .focus { max-width: min(230px, 31cqw); font-size: 12px; text-overflow: ellipsis; }
   .pin { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pin:hover, .pin[aria-pressed="true"] { color: var(--accent); }
   .indicators { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); background: var(--subtle); padding: 8px 0; border-block: var(--hairline) }
@@ -222,8 +220,8 @@
   strong { display: block; font-size: clamp(15px, 1.35cqw, 18px); font-weight: 600; margin-top: 2px; letter-spacing: -.025em; white-space: nowrap }
   small { color: var(--muted); font-size: 12px; font-weight: 400; letter-spacing: normal }
   .accent { color: var(--accent) }
-  .green { color: var(--green) }
-  .caution { color: var(--amber) }
+  .cache-hit { color: var(--tide-cache-read) }
+  .caution { color: var(--tide-warning) }
   .visuals { flex: 1; display: grid; grid-template-columns: minmax(370px, .78fr) minmax(0, 1.22fr); gap: var(--pad); padding: 9px var(--pad) }
   .meters { padding-right: var(--pad); border-right: var(--hairline); min-width: 0; display: flex; flex-direction: column; justify-content: center; row-gap: clamp(0px, 4vh - 28px, 12px) }
   .label { justify-content: space-between; gap: 10px }
@@ -232,9 +230,11 @@
   .gauge b { min-width: 61px; font-size: 15px; font-weight: 600; line-height: 1.2; text-align: right }
   .track { flex: 1; height: 6px; border-radius: 8px; background: var(--soft); overflow: hidden }
   i { display: block; height: 100% }
-  .read { background: var(--green) }
-  .write { background: var(--amber) }
-  .fresh { background: var(--accent) }
+  .read { background: var(--tide-cache-read) }
+  .write { background: var(--tide-cache-write) }
+  .fresh { background: var(--tide-input) }
+  .context-fill { background: var(--tide) }
+  .context-fill.near-limit { background: var(--tide-warning) }
   .breakdown { gap: 4px 16px; flex-wrap: wrap }
   .breakdown span { gap: 6px }
   .breakdown i { height: 7px; width: 7px; border-radius: 2px }
