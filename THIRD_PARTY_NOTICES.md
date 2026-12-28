@@ -21,11 +21,14 @@ Tide 本地监控模块参考或适配了以下 MIT 许可项目中的实现。�
 
 ## Agent 图标
 
+- [LobeHub Icons](https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/codex-color.svg) 提供彩色 Codex 应用图标，适用下方 MIT 许可。Copyright (c) 2023 LobeHub
 - [Javis603/token-monitor](https://github.com/Javis603/token-monitor/tree/main/assets/icons) 提供 Pi、Antigravity 和 GitHub Copilot 图标。
 - [xiufengsun/TokenTracker](https://github.com/xiufengsun/TokenTracker/tree/main/dashboard/public/brand-logos) 提供 Qoder CN 图标。
 - [junhoyeo/tokscale](https://github.com/junhoyeo/tokscale/tree/main/packages/frontend/public/assets/v2/models) 提供 Claude Desktop、MiniMax、DeepSeek 和 Xiaomi MiMo 图标。
 - [T3 Code](https://github.com/pingdotgg/t3code/blob/main/apps/docs/public/logo.svg) 提供 T3 标志，适用下方 MIT 许可。Copyright (c) 2026 T3 Tools Inc.
 - [PI-Desktop](https://github.com/vastsa/PI-Desktop) 使用其 Windows 安装包内的 128 像素应用图标。
+
+Windows 上优先从本机已安装的 Claude Desktop、Antigravity、DeepSeek Harness、MiniMax Code 和 PI-Desktop 读取图标。没有安装资源时使用以上内置标志。
 
 各产品名称和标志归对应权利人所有，仅用于识别本地应用。
 

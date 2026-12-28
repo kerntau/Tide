@@ -2,14 +2,19 @@
   import { localModelLabel, msg } from "../i18n/desktop.js";
   import { intlLocale } from "../i18n/language.js";
   import { tr } from "../i18n/index.js";
+  import EffortBadge from "../monitor/EffortBadge.svelte";
+  import PriceTier from "../monitor/PriceTier.svelte";
   import Mark from "../monitor/Mark.svelte";
-  import { agentName, fmtInt, fmtCost } from "../monitor/types";
-  import { modelName, priceBand, priceIssue } from "../monitor/requestLog";
+  import { agentName } from "../monitor/types";
+  import UsageBands from "./UsageBands.svelte";
+  import { effortLabel, modelName, priceBand } from "../monitor/requestLog";
   import { tick } from "svelte";
   import { modelColor, formatCost, formatModelCost, formatTokens, deviceColor, deviceDisplayNames } from "../utils/format.js";
   import { settings } from "../stores/settings.js";
   import { chartMetric, chartSegmentMode } from "../stores/usage.js";
   import {
+    type UsageGroup,
+    type UsageVariant,
     isKeyInProjects,
     projectKey,
     scopePercent,
@@ -19,15 +24,16 @@
     sortDevices,
     sortProjects,
   } from "./breakdownMetric.js";
-  import type { AccordionToggleDetail, ChartBucket, DeviceSummary, ModelSummary, ProjectUsage, SessionUsage, SubagentStats } from "../types/index.js";
+  import type { AccordionToggleDetail, ChartBucket, DeviceSummary, ProjectUsage, SessionUsage, SubagentStats } from "../types/index.js";
 
   const ACCORDION_TRANSITION_MS = 120;
   const MAX_VISIBLE_DEVICES = 5;
 
   interface Props {
-    models: ModelSummary[];
+    models: UsageGroup[];
+    expandFirst?: boolean;
     byAgent?: boolean;
-    openGroup?: (row: ModelSummary) => void;
+    openGroup?: (row: UsageGroup, variant?: UsageVariant) => void;
     modelHints?: Record<string, string>;
     highlightedKey?: string;
     totalTokens?: number;
@@ -40,8 +46,8 @@
     onShowAllDevices?: () => void;
     openSession?: (id: string, agent: string) => void;
   }
-  let openModel = $state("");
-  let { models, byAgent = false, openGroup, modelHints, highlightedKey = $bindable(""), totalTokens, onAccordionToggle, subagentStats, projectStats, projectBuckets, deviceBreakdown, onDeviceSelect, onShowAllDevices, openSession }: Props = $props();
+  let openModel = $state<string | null>(null);
+  let { models, byAgent = false, expandFirst = false, openGroup, modelHints, highlightedKey = $bindable(""), totalTokens, onAccordionToggle, subagentStats, projectStats, projectBuckets, deviceBreakdown, onDeviceSelect, onShowAllDevices, openSession }: Props = $props();
 
   let byTokens = $derived($chartMetric === "tokens");
   let subagentTotalTokens = $derived(
@@ -112,6 +118,26 @@
       .filter((m) => !hiddenModels.includes(m.model_key))
       .sort((a, b) => byTokens ? b.tokens - a.tokens : b.cost - a.cost)
   );
+
+  let expandedKey = $derived(openModel ?? (expandFirst ? rows[0]?.model_key : ""));
+  $effect(() => {
+    void byAgent;
+    openModel = null;
+  });
+
+  // 主行的模型、推理设置与单价来自同一组合，其他组合展开后可见。
+  function summary(row: UsageGroup) {
+    const top = row.variants[0];
+    const labels = new Set<string>();
+    for (const band of row.variants) {
+      labels.add(byAgent ? modelName(band.name) : agentName(band.agent));
+    }
+    return {
+      label: row.provider ? localModelLabel(row.provider) : [...labels][0] ?? "",
+      effort: effortLabel(top?.effort), tier: priceBand(top?.rate), top,
+      labels: [...labels].join(" · "),
+    };
+  }
 
   let modelsTotal = $derived(rows.reduce((sum, row) => sum + (byTokens ? row.tokens : row.cost), 0));
 
@@ -323,9 +349,13 @@
 
   <!-- Models section -->
   {#if rows.length > 0}
-    <section class="models">
+    <section class="models" style:--row-count={rows.length}>
       <div class="bd-sep">
-        <div class="column-name">{byAgent ? msg("来源") : rows.some((row) => row.provider) ? msg("模型 / 供应商") : $tr.breakdown.models}<span>{rows.length}</span></div>
+        <div class="column-name">{byAgent ? msg("来源") + " / " + msg("主要模型") : rows.some((row) => row.provider) ? msg("模型 / 供应商") : $tr.breakdown.models}<span>{rows.length}</span></div>
+        <span class="effort-col" title={msg("主要组合按当前指标排序，展开可查看全部档位")}>
+          <span class="dual">{msg("强度 / 计费")}</span><span class="separate">{msg("推理设置")}</span>
+        </span>
+        <span class="tier-col">{msg("计费档位")}</span>
         <span class="column-title">{msg("费用")}</span>
         <span class="model-tokens">{msg("Token")}</span>
         <span class="model-ratio">{byTokens ? msg("用量占比") : msg("费用占比")}</span>
@@ -333,27 +363,35 @@
       {#each rows as row (row.model_key)}
         {@const percent = sharePercent(byTokens ? row.tokens : row.cost, modelsTotal)}
         {@const tokenText = row.tokens.toLocaleString(intlLocale())}
-        {@const active = !byAgent && openModel === row.model_key}
-        {@const rawName = row.model_key.split("\x1f", 1)[0]}
+        {@const active = expandedKey === row.model_key}
+        {@const info = summary(row)}
+        {@const name = modelName(row.display_name)}
         <button class="model-row" class:by-tokens={byTokens} data-agent={byAgent ? row.model_key : undefined}
           style:--series={byAgent ? "var(--agent-color, var(--tide))" : modelColor(row.model_key)}
           type="button" class:focused={highlightedKey === row.model_key}
-          aria-expanded={byAgent ? undefined : active}
-          aria-label={[localModelLabel(row.display_name), row.provider && localModelLabel(row.provider), byAgent ? msg("查看时段请求") : msg("计费明细")].filter(Boolean).join(" · ")}
-          onclick={() => { if (byAgent) openGroup?.(row); else openModel = active ? "" : row.model_key; }}
+          aria-expanded={active}
+          aria-label={[name, info.label, info.effort, info.tier, formatTokens(row.tokens) + msg(" Token"), shareLabel(percent),
+            active ? msg("收起计费明细") : msg("展开计费明细")].filter(Boolean).join(" · ")}
+          onclick={() => { openModel = active ? "" : row.model_key; }}
           onmouseenter={() => { if (percent) highlightedKey = row.model_key; }}
-          onmouseleave={() => { highlightedKey = ""; }}>
+          onmouseleave={() => { highlightedKey = ""; }}
+          onfocus={() => { if (percent) highlightedKey = row.model_key; }}
+          onblur={() => { highlightedKey = ""; }}>
           {#if byAgent}
-            <Mark id={row.model_key} />
+            <Mark id={row.model_key} size={18} />
           {:else}<span class="model-bar" class:active></span>{/if}
-          <span class="model-name" title={[localModelLabel(row.display_name), row.provider && localModelLabel(row.provider), shareLabel(percent)].filter(Boolean).join(" · ")}>
-            {localModelLabel(row.display_name)}
-            {#if row.provider}<small>{localModelLabel(row.provider)}</small>{/if}
+          <span class="model-name" title={[name, info.labels, info.effort, info.tier].filter(Boolean).join(" · ")}>
+            <span class="name-line">{name}</span>
+            <small class="origin">{info.label}</small>
+            <small class="dense">{info.effort !== "—" ? info.effort + " · " : ""}{info.tier}</small>
           </span>
-          <span class="model-cost" title={row.pricing_available === false ? msg("有未计价的用量，金额仅包含已知官方单价的部分") : byAgent ? msg("点击查看此来源的时段请求") : msg("点击查看计费档位和单价")}>{row.pricing_available === false && !row.cost ? msg("未计价") : formatModelCost(row.cost, row.pricing_available, row.model_key, $tr)}</span>
-          <span class="model-tokens" title={tokenText + msg(" Token")}>
-            {formatTokens(row.tokens)}
+          <span class="effort-col">
+            <EffortBadge value={info.top?.effort} />
+            <small class="dual">{info.tier}</small>
           </span>
+          <span class="tier-col"><PriceTier rate={info.top?.rate} /></span>
+          <span class="model-cost" title={row.pricing_available === false ? msg("有未计价的用量，金额仅包含已知官方单价的部分") : msg("点击查看计费档位和单价")}>{row.pricing_available === false && !row.cost ? msg("未计价") : formatModelCost(row.cost, row.pricing_available, row.model_key, $tr)}</span>
+          <span class="model-tokens" title={tokenText + msg(" Token")}>{formatTokens(row.tokens)}</span>
           <span class="model-ratio">{shareLabel(percent)}</span>
           {#if percent != null}
             <span class="share" title={shareLabel(percent)}>
@@ -362,31 +400,7 @@
           {/if}
         </button>
         {#if active}
-          <div class="model-rates sub-group">
-            <div class="sku">{localModelLabel(rawName)}{#if row.provider} · {localModelLabel(row.provider)}{/if}
-              {#if openGroup}<button class="requests-link" onclick={() => openGroup?.(row)}>{msg("查看请求 →")}</button>{/if}
-            </div>
-            {#each row.rates ?? [] as band}
-              {@const rate = band.rate}
-              <div class="band">
-                <div>
-                  <strong>{rate ? priceBand(rate) : msg("未计价")}</strong>
-                  <span>{msg("{0} 条记录", fmtInt(band.count))} · {formatTokens(band.tokens)}{msg(" Token")}</span>
-                  {#if rate}<b>{fmtCost(band.cost, $settings.currency === "CNY" ? "CNY" : "USD")}</b>{/if}
-                </div>
-                {#if rate}
-                  {#if rate.threshold}
-                    <p>{msg("单次输入（含缓存）")}{rate.tier === "long" ? ">" : "≤"} {fmtInt(rate.threshold)}{msg(" Token")}</p>
-                  {/if}
-                  <p>{msg("每百万 Token（")}{rate.cny ? msg("元") : msg("美元")}{msg("） · 输入")} {rate.input} {msg("· 缓存读取")} {rate.read} {msg("· 输出")} {rate.output}</p>
-                {:else if band.issue === "unknown_model" && modelHints?.[rawName]}
-                  <p>{msg("同名请求曾返回")} {modelName(modelHints[rawName])}{msg("。这部分仅有别名，未计入费用。")}</p>
-                {:else}
-                  <p>{priceIssue(band.issue ?? undefined)}</p>
-                {/if}
-              </div>
-            {/each}
-          </div>
+          <UsageBands {row} {byAgent} {modelHints} {openGroup} />
         {/if}
       {/each}
     </section>
@@ -442,7 +456,7 @@
   }
   .models {
     display: grid;
-    grid-template-columns: 15px minmax(0, 1fr) max-content max-content max-content;
+    grid-template-columns: 18px minmax(0, 1fr) max-content max-content max-content;
     column-gap: 9px;
     font-variant-numeric: tabular-nums;
   }
@@ -640,56 +654,59 @@
   .model-row {
     width: 100%; text-align: left; font: inherit; color: inherit;
     border: 0; background: transparent; cursor: var(--cursor-action);
-    min-height: 35px;
-    padding-inline: 7px;
-    row-gap: 5px;
+    min-height: var(--row-size, clamp(46px, (100cqh - 48px) / var(--row-count), 62px));
+    padding: 6px 7px;
+    row-gap: 4px;
     transition: background var(--t-fast);
   }
   .model-row + .model-row { border-top: 1px solid color-mix(in srgb, var(--border) 58%, transparent); }
   .model-row:hover, .model-row.focused, .model-row[aria-expanded="true"] { background: var(--surface-2); }
   .model-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .model-bar.active { transform: rotate(45deg); }
-  .model-rates {
-    grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere;
-    background: var(--surface-2); padding: 0 10px 10px;
-    color: var(--t2); font: 400 var(--fs-small)/1.5 var(--font-ui);
-    font-variant-numeric: tabular-nums;
-  }
-  .sku { font-weight: 550; padding-bottom: 4px; }
-  .band { border-top: 1px solid var(--border); padding-top: 6px; }
-  .band + .band { margin-top: 6px; }
-  .band > div { display: flex; gap: 4px 10px; flex-wrap: wrap; align-items: baseline; }
-  .band strong, .band b { color: var(--t1); font-weight: 550; }
-  .band b { margin-left: auto; }
-  .band p { color: var(--t3); margin: 3px 0 0; }
-  .model-name small {
-    display: block;
-    margin-top: 3px;
-    font: 400 var(--fs-small)/1.2 var(--font-ui);
-    color: var(--t3);
+  .name-line, .model-name small, .effort-col, .tier-col {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    min-width: 0;
   }
+  .name-line { display: block; font-weight: 520; color: var(--t1); }
+  .model-name small, .effort-col small {
+    font: 400 var(--fs-small)/1.2 var(--font-ui);
+    color: var(--t3);
+  }
+  .model-name .dense, .effort-col .dual { display: block; margin: 3px 0 0; }
+  .tier-col, .effort-col, .separate, .origin { display: none; }
+  .model-row .effort-col, .model-row .tier-col { color: var(--t2); font-size: var(--fs-body); }
   .model-ratio {
     min-width: 46px;
     color: var(--t2);
     font-size: var(--fs-small);
     font-variant-numeric: tabular-nums;
   }
-  @container (min-width: 528px) {
+  @container (min-width: 498px) {
     .models {
-      grid-template-columns: 15px minmax(0, 1fr) minmax(70px, max-content) minmax(58px, max-content) minmax(72px, 22%) 54px;
-      column-gap: clamp(10px, 2cqi, 18px);
+      grid-template-columns: 18px minmax(0, 1fr) minmax(84px, max-content) minmax(60px, max-content) minmax(62px, max-content) 54px;
+      column-gap: 10px;
     }
-    .model-row .share { grid-column: 5; grid-row: 1; height: 5px; }
-    .models .bd-sep .model-ratio { grid-column: 5 / -1; }
-    .model-row { min-height: 40px; }
+    .effort-col, .model-name .origin { display: block; }
+    .model-name .origin { margin-top: 3px; }
+    .model-name .dense { display: none; }
   }
-  @container (min-width: 700px) {
+  @container (min-width: 600px) {
     .models {
-      grid-template-columns: 15px minmax(0, 1fr) minmax(84px, max-content) minmax(98px, max-content) 26% 54px;
+      grid-template-columns: 18px minmax(0, 1fr) minmax(88px, max-content) minmax(70px, max-content) minmax(66px, max-content) 15% 52px;
     }
+    .model-row .share { grid-column: -3; grid-row: 1; height: 5px; }
+    .models .bd-sep .model-ratio { grid-column: -3 / -1; }
+  }
+  @container (min-width: 712px) {
+    .models {
+      grid-template-columns: 18px minmax(0, 1fr) minmax(90px, max-content) minmax(90px, max-content)
+        minmax(76px, max-content) minmax(74px, max-content) 14% 52px;
+      column-gap: clamp(10px, 1.6cqi, 19px);
+    }
+    .tier-col, .separate { display: block; }
+    .effort-col .dual { display: none; }
   }
   @container (max-width: 375px) {
     .models { column-gap: 7px; }
@@ -716,7 +733,6 @@
   .model-name {
     font: 400 var(--fs-label)/1.2 var(--font-ui);
     color: var(--t2); min-width: 0;
-    overflow-wrap: anywhere;
   }
   .model-cost, .model-tokens {
     color: var(--t3);
@@ -730,8 +746,5 @@
   .model-tokens {
     min-width: 56px; text-align: right;
   }
-  .model-row[data-agent] :global(.mark) { margin-left: -3px; }
-  .model-row[data-agent] .model-name { padding-left: 4px; }
-  .requests-link { color: var(--tide); border: 0; background: none; padding: 0; cursor: var(--cursor-action); font: inherit; margin-left: 6px; }
-  .requests-link:hover { text-decoration: underline; }
+  .model-row :global(.mark), .model-bar { justify-self: center; }
 </style>

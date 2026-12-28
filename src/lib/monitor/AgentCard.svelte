@@ -1,10 +1,13 @@
 <script lang="ts">
+  import EffortBadge from "./EffortBadge.svelte";
+  import PriceTier from "./PriceTier.svelte";
+  import RequestLink from "./RequestLink.svelte";
   import { msg } from "../i18n/desktop.js";
   import Mark from "./Mark.svelte";
   import Icon from "./Icon.svelte";
   import LiveTrends from "./LiveTrends.svelte";
   import type { LiveAgent } from "./agentOverview";
-  import { hitRatio, hitRate, modelName, displayModel, requestModel, priceBand } from "./requestLog";
+  import { hitRatio, hitRate, modelName, displayModel, requestModel, modelWithoutEffort } from "./requestLog";
   import {
     activityLabels, fmtAgo, fmtCost, fmtDuration, fmtInt, fmtLatency, fmtMemory, fmtPercent,
     totalTokens, type Currency, type Snapshot, type RequestWindow,
@@ -71,7 +74,10 @@
         <span class="status" class:ok={!idle && !warning} class:caution={!!warning}>{status}</span>
       </div>
       <p class="subtitle">
-        {#if model}{modelName(model)} · {/if}{#if request?.rate}{priceBand(request.rate)} · {/if}
+        {#if model}{modelWithoutEffort(modelName(model), request?.effort)}{/if}
+        {#if request?.effort}<EffortBadge value={request.effort} compact />{/if}
+        {#if request?.rate} · <PriceTier rate={request.rate} />{/if}
+        {#if model || request?.rate} · {/if}
         {#if last}{lastName} · {msg("{0}更新", fmtAgo(last.last_activity, snapshot.now))}{:else}{msg("暂无会话活动")}{/if}
       </p>
     </div>
@@ -88,7 +94,8 @@
     {#if idle}
       <button class="action" aria-expanded={expanded} onclick={() => showIdle = !showIdle}>{expanded ? msg("收起") : msg("展开")}<Icon name="down" size={14} /></button>
     {/if}
-    <button class="action detail-link" onclick={() => pinned ? openSession(pinned.id, pinned.agent) : openAgent(agent.id)}>{pinned ? msg("会话请求") : msg("请求明细")} <Icon name="arrow" size={15} /></button>
+    <RequestLink scope={pinned ? agent.name + " · " + pinned.id.slice(0, 8) : agent.name}
+      onclick={() => pinned ? openSession(pinned.id, pinned.agent) : openAgent(agent.id)} />
   </header>
 
   {#if expanded}
@@ -170,12 +177,15 @@
                 </button>
               </td>
               <td>{msg(activityLabels[row.activity])}</td>
-              <td title={row.last_request?.actual ?? row.model ?? ""}>{row.last_request ? displayModel(row.last_request) : modelName(row.model)}</td>
+              <td title={row.last_request?.actual ?? row.model ?? ""}>
+                {row.last_request ? modelWithoutEffort(displayModel(row.last_request), row.last_request.effort) : modelName(row.model)}
+                {#if row.last_request?.effort}<EffortBadge value={row.last_request.effort} compact />{/if}
+              </td>
               <td class="num">{row.throughput.toFixed(1)} tok/s</td>
               <td class="num" title={msg("近 60 秒读取 ") + fmtInt(row.minute.cache_read) + msg(" · 写入 ") + fmtInt(row.minute.cache_write)}>{hitRate(row.minute)}</td>
               <td class="num">{fmtInt(totalTokens(row.minute))}</td>
               <td class="num">{fmtCost(row.today.cost, currency)}</td>
-              <td class="num">{#if row.has_requests ?? row.last_request}<button class="session-link" aria-label={msg("查看请求 · ") + (row.project || agent.name) + " · " + row.id.slice(0, 8)} onclick={() => openSession(row.id, row.agent)}>{msg("查看请求")}</button>{/if}</td>
+              <td class="num">{#if row.has_requests ?? row.last_request}<RequestLink scope={(row.project || agent.name) + " · " + row.id.slice(0, 8)} onclick={() => openSession(row.id, row.agent)} />{/if}</td>
             </tr>
           {/each}
         </tbody>
@@ -201,10 +211,7 @@
   .action[aria-expanded=true] :global(svg) { transform: rotate(180deg) }
   @media (prefers-reduced-motion: no-preference) {
     .action :global(svg) { transition: transform var(--t-fast) var(--ease-out) }
-    .detail-link:hover :global(svg) { transform: translateX(2px) }
   }
-  .detail-link { border-radius: 6px; padding: 5px 7px; color: var(--secondary); font-size: 12px }
-  .detail-link:hover { color: var(--tide); background: var(--soft); text-decoration: none }
   .focus { max-width: min(230px, 31cqw); font-size: 12px; text-overflow: ellipsis; }
   .pin { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pin:hover, .pin[aria-pressed="true"] { color: var(--accent); }
@@ -277,7 +284,8 @@
   }
   @container (max-width: 880px) {
     .table-wrap :is(th, td) { padding-inline: 5px; font-size: 12px; }
-    .table-wrap td:nth-child(3) { max-width: 16cqw; }
+    .table-wrap td:nth-child(3) { max-width: 22cqw; }
+    .table-wrap td:nth-child(3) :global(.effort-badge) { display: flex; width: fit-content; margin-top: 2px; }
     .table-wrap :is(th, td):nth-child(7) { display: none; }
   }
   @container (max-width: 705px) {

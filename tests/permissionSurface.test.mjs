@@ -30,7 +30,7 @@ describe("桌面版权限范围", () => {
     expect(commands).toContain("commands::desktop_usage");
     expect(commands).toContain("set_tray_language");
     for (const command of commands) {
-      expect(command).toMatch(/^(?:commands::(?:snapshot|history|desktop_usage|ball_summary)|(?:show|close)_main_window|set_tray_language|float_ball::\w+)$/);
+      expect(command).toMatch(/^(?:commands::(?:snapshot|history|desktop_usage|ball_summary)|(?:show|close)_main_window|set_tray_language|agent_icons::agent_icons|float_ball::\w+)$/);
     }
     expect(backend).not.toMatch(/mod (?:rate_limits|secrets|refresh|updater);/);
   });

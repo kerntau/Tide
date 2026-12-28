@@ -10,7 +10,8 @@
   import tideIcon from "../../assets/app-icon.png";
   import Mark from "../../monitor/Mark.svelte";
   import { agentName, fmtTime, fmtCost, type RequestRow, type Currency } from "../../monitor/types.js";
-  import { formatCompact, modelName, providerName, priceBand, priceRule, priceIssue } from "../../monitor/requestLog.js";
+  import EffortBadge from "../../monitor/EffortBadge.svelte";
+  import { formatCompact, modelName, modelWithoutEffort, effortLabel, effortHint, providerName, priceBand, priceRule, priceIssue } from "../../monitor/requestLog.js";
   import type { FloatBallExpandDirection } from "../../types/index.js";
   import {
     detectScreenToPhysicalScale,
@@ -39,6 +40,7 @@
     model: string | null;
     display_model: string | null;
     response_model: string | null;
+    effort: string | null;
     context: RequestRow["context"];
     provider: string | null;
     last_cost: number | null;
@@ -122,13 +124,21 @@
   const activeAgents = $derived(summary?.active_agents ?? []);
   const source = $derived(summary?.agent ? agentName(summary.agent) : "");
   // 反重力可能同时给出展示名、响应型号和请求名。仅在展开面板显示最具体的可读名称。
-  const model = $derived(summary?.display_model || modelName(summary?.response_model || summary?.model || null));
+  const effort = $derived(summary?.effort ? effortLabel(summary.effort) : "");
+  const model = $derived(modelWithoutEffort(
+    summary?.display_model || modelName(summary?.response_model || summary?.model || null), summary?.effort,
+  ));
   // 仅在来源或型号变化时测量。空间不足时由图标指示来源，完整名称仍可悬停查看。
   function fitIdentity(node: HTMLSpanElement, _label: string) {
     function fit() {
-      node.removeAttribute("data-model-only");
       const name = node.querySelector(".model");
-      if (name && name.scrollWidth > name.clientWidth) node.setAttribute("data-model-only", "");
+      node.removeAttribute("data-model-only");
+      node.removeAttribute("data-tight");
+      node.removeAttribute("data-symbol");
+      if (!name) return;
+      if (name.scrollWidth > name.clientWidth) node.setAttribute("data-model-only", "");
+      if (name.scrollWidth > name.clientWidth) node.setAttribute("data-tight", "");
+      if (name.scrollWidth > name.clientWidth) node.setAttribute("data-symbol", "");
     }
     fit();
     return { update: fit };
@@ -153,9 +163,10 @@
     ? [
         source && summary.last_activity ? source + msg(" · 最近活动 ") + fmtTime(summary.last_activity) : msg("暂无活跃会话"),
         [...new Set([
-          summary.display_model || (summary.model && modelName(summary.model)),
-          summary.response_model, providerName(summary.provider),
+          model !== "—" && model, providerName(summary.provider),
+          effort && effortHint(summary.effort),
         ].filter(Boolean))].join(" · "),
+        summary.response_model && msg("实际模型 · ") + summary.response_model,
         generation,
         summary.context && (summary.agent === "antigravity" ? msg("上次请求的上下文估计 ") : msg("上下文 "))
           + summary.context.used.toLocaleString(intlLocale()) + " / " + summary.context.limit.toLocaleString(intlLocale()) + msg(" Token"),
@@ -543,14 +554,15 @@
               onpointerdown={() => pressedTarget = sessionTarget}
               onpointercancel={() => pressedTarget = undefined}
               onclick={(event) => openDashboard(event.detail && pressedTarget ? pressedTarget : sessionTarget)}
-              aria-label={[source, model, generation, msg("缓存命中 ") + percent(summary?.cache_hit_rate),
+              aria-label={[source, model, effort, summary?.rate && priceBand(summary.rate), generation, msg("缓存命中 ") + percent(summary?.cache_hit_rate),
                 thirdLabel + " " + thirdValue, sessionAction].filter(Boolean).join(" · ")}
               title={sessionHint}>
-              <span class="identity" use:fitIdentity={source + " · " + model}>
+              <span class="identity" use:fitIdentity={source + " · " + model + " · " + effort}>
                 {#if summary?.agent}
                   <Mark id={summary.agent} />
                   <span class="agent">{source}</span>
                   {#if model !== "—"}<span class="model">{model}</span>{/if}
+                  {#if effort}<EffortBadge value={summary.effort} compact />{/if}
                 {:else}
                   <Icon name="agents" size={15} />
                   {sampleFailed ? msg("读取失败，正在重试") : summary ? msg("暂无活跃会话") : msg("正在读取用量")}
@@ -848,25 +860,25 @@
     border-radius: 999px;
     display: grid;
     align-items: center;
-    grid-template-columns: minmax(0, 1fr) 88px;
-    padding: 0 6px 0 18px;
+    grid-template-columns: minmax(0, 1fr) 84px;
+    padding: 0 5px 0 17px;
   }
 
   .shell[data-direction="right"] .panel {
-    padding: 0 18px 0 6px;
-    grid-template-columns: 88px minmax(0, 1fr);
+    padding: 0 17px 0 5px;
+    grid-template-columns: 84px minmax(0, 1fr);
   }
   .shell[data-direction="right"] .speed { order: -1; }
   .session {
     min-width: 0;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    padding-right: 13px;
+    padding-right: 9px;
     gap: 5px 13px;
     border-right: 1px solid var(--subtle);
   }
   .shell[data-direction="right"] .session {
-    padding: 0 0 0 13px;
+    padding: 0 0 0 9px;
     border: 0;
     border-left: 1px solid var(--subtle);
   }
@@ -898,6 +910,9 @@
   }
   .identity:global([data-model-only]) .agent { display: none; }
   .identity:global([data-model-only]) .model { border: 0; padding: 0; }
+  .identity:global([data-tight]) { gap: 3px; }
+  .identity:global([data-tight]) .model { font-size: 10.5px; letter-spacing: -.015em; }
+  .identity:global([data-symbol]) :global(.effort-badge:has(svg) > span) { display: none; }
   .session:lang(en) {
     grid-template-columns: minmax(0, .91fr) minmax(0, 1.09fr);
     column-gap: 10px;

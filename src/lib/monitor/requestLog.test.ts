@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hitRate, displayModel, providerName, modelGroup, modelRoute, requestTotals, feeLines, priceBand, priceRule } from "./requestLog";
+import { effortLabel, modelWithoutEffort, hitRate, displayModel, providerName, modelGroup, modelRoute, requestTotals, feeLines, priceBand, priceRule } from "./requestLog";
 import { fmtPercent, type RequestRow } from "./types";
 
 function response(provider: string | null, cost: number | null): RequestRow {
@@ -31,6 +31,10 @@ describe("请求明细的模型分组", () => {
       display_model: "Gemini Neon (Medium)", actual: "gemini-4-neon-h",
     };
     expect(displayModel(row)).toBe("Gemini Neon (Medium)");
+    expect(modelWithoutEffort(displayModel(row), "medium")).toBe("Gemini Neon");
+    expect(modelWithoutEffort("Gemini Neon (Preview)", "high")).toBe("Gemini Neon (Preview)");
+    expect(effortLabel("persistent")).toBe("持续推理");
+    expect(effortLabel(null)).toBe("—");
     expect(providerName(row.provider)).toBe("Google Gemini");
     expect(modelRoute(row).at(-1)?.model).toBe("gemini-4-neon-h");
     expect(modelGroup(row, false)).toBe("gemini-4-neon");

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { localModelLabel, msg } from "../i18n/desktop.js";
+  import { modelName as readableModel } from "../monitor/requestLog.js";
   import ChartTooltip from "./ChartTooltip.svelte";
   import { tr } from "../i18n/index.js";
   import { tick, untrack, type Snippet } from "svelte";
@@ -337,7 +338,8 @@
   function segDisplayName(modelKey: string, modelName: string): string {
     if (modelKey === "project:none") return $tr.breakdown.noProject;
     if (modelKey === "project:other") return $tr.chart.otherProjects;
-    return deviceNameMap ? (deviceNameMap.get(modelKey) ?? modelName) : localModelLabel(modelName);
+    if (deviceNameMap) return deviceNameMap.get(modelKey) ?? modelName;
+    return segmentMode === "model" ? readableModel(modelName) : localModelLabel(modelName);
   }
 
   let legendModels = $derived(() => {
@@ -1498,7 +1500,7 @@
   }
   /* 圆环受短边限制，将多余的宽度留给可读的名称、数值和占比。 */
   .ch.desktop:has(> .pie-mode) {
-    grid-template-columns: clamp(240px, 32%, 350px) minmax(0, 1fr);
+    grid-template-columns: clamp(244px, 31%, 405px) minmax(0, 1fr);
   }
   .desktop .ch-top {
     grid-area: toolbar;
@@ -1510,7 +1512,7 @@
   }
   .details {
     grid-area: details;
-    container-type: inline-size;
+    container-type: size;
     contain: size;
     min-width: 0;
     min-height: 0;
@@ -1609,8 +1611,8 @@
   .desktop .pie-wrap.shared { flex-direction: column; justify-content: center; gap: 6px; padding: 0; }
   .desktop .shared .pie-donut {
     flex: 0 1 auto;
-    width: min(100%, 284px);
-    height: min(calc(100% - 26px), 284px);
+    width: min(100%, 342px);
+    height: min(calc(100% - 26px), 342px);
     min-height: 0;
   }
   .pie-caption {

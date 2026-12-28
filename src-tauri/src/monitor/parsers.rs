@@ -517,7 +517,11 @@ impl Event {
 fn service_tier(values: &[&Value], fallback: Service) -> Service {
     values
         .iter()
-        .find_map(|v| v.as_str().filter(|s| !s.is_empty() && *s != "auto"))
+        .find_map(|v| {
+            v.as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
+        })
         .map(Service::from_log)
         .unwrap_or(fallback)
 }
@@ -677,7 +681,10 @@ fn parse_claude(
             let request = &mut out.telemetry.request;
             request.requested = label(&value["requestedModel"]);
             request.actual = label(&message["model"]);
-            request.effort = label(&value["effort"]).or_else(|| label(&value["perTurnEffort"]));
+            request.effort = label(&value["message"]["output_config"]["effort"])
+                .or_else(|| label(&value["effort"]))
+                .or_else(|| label(&value["perTurnEffort"]))
+                .or_else(|| label(&value["output_config"]["effort"]));
             request.end = millis(&value["timestamp"]);
             if let Some((_, start, sent)) = state
                 .claude_request
@@ -785,6 +792,7 @@ fn parse_codex(
                     state.context = None;
                     state.context_at_ms = 0;
                     state.model_hint = None;
+                    state.codex_service = Service::Standard;
                     state.codex = Default::default();
                 }
                 state.session_id = Some(session.to_string());
@@ -1083,7 +1091,17 @@ fn parse_pi(
             );
             out.latency_ms = latency_ms;
             out.telemetry.provider = provider(message.get("provider"));
-            out.telemetry.request.effort = label(&message["thinkingLevel"]);
+            out.telemetry.request.effort = label(&message["thinkingLevel"])
+                .or_else(|| label(&message["reasoning_effort"]))
+                .or_else(|| label(&message["reasoning"]["effort"]));
+            out.telemetry.service = service_tier(
+                &[
+                    &message["usage"]["service_tier"],
+                    &message["serviceTier"],
+                    &message["service_tier"],
+                ],
+                Service::Standard,
+            );
             out.telemetry.request.actual = label(&message["model"]);
             out.telemetry.request.requested = state.model_hint.clone();
             out.telemetry.first_token_ms = message["timeToFirstTokenMs"].as_u64();
@@ -1117,11 +1135,21 @@ pub(crate) fn desktop_telemetry(usage: &Value, stop: &str, error: bool) -> Telem
         turn_summary: false,
         activity,
         request: Metadata {
-            effort: label(&usage["thinkingLevel"]),
+            effort: label(&usage["modelCall"]["thinkingLevel"])
+                .or_else(|| label(&usage["thinkingLevel"]))
+                .or_else(|| label(&usage["reasoningEffort"])),
             sent: label(&usage["modelId"]),
             actual: label(&usage["modelCall"]["modelId"]),
             ..Default::default()
         },
+        service: service_tier(
+            &[
+                &usage["modelCall"]["serviceTier"],
+                &usage["serviceTier"],
+                &usage["service_tier"],
+            ],
+            Service::Standard,
+        ),
         provider: provider(usage.get("providerId")),
         first_token_ms: usage
             .pointer("/modelCall/timeToFirstTokenMs")
@@ -1686,15 +1714,20 @@ mod tests {
     fn codex_prices_each_returned_model_independently() {
         let mut state = ParseState::default();
         let mut parse = |row| parse_value(AgentKind::Codex, &row, &mut state, "s", 1);
-        parse(json!({"type":"turn_context","payload":{"model":"alias","service_tier":"priority"}}));
+        parse(
+            json!({"type":"turn_context","payload":{"model":"alias","service_tier":"priority",
+                "collaboration_mode":{"settings":{"reasoning_effort":"persistent"}}
+            }}),
+        );
         let mut first = parse(json!({"type":"token_usage_record","payload":{
-            "response_id":"a","response":{"model":"gpt-6.3-astra","model_provider":"one"},
+            "response_id":"a","response":{"model":"gpt-6.3-astra","model_provider":"one","reasoning":{"effort":"high"}},
             "usage":{"input_tokens":300000,"cached_input_tokens":200000}
         }}))
         .unwrap();
         first.prepare_usage();
         assert_eq!(first.model, "gpt-6.3-astra");
         assert_eq!(first.telemetry.request.requested.as_deref(), Some("alias"));
+        assert_eq!(first.telemetry.request.effort.as_deref(), Some("high"));
         assert_eq!(first.telemetry.provider.as_deref(), Some("one"));
         assert_eq!(first.usage.cost, Some(3.52));
         let mut next = parse(json!({"type":"token_usage_record","payload":{
@@ -1704,6 +1737,7 @@ mod tests {
         .unwrap();
         next.prepare_usage();
         assert_eq!(next.model, "gpt-6.2-sol");
+        assert_eq!(next.telemetry.request.effort.as_deref(), Some("persistent"));
         assert_eq!(next.usage.cost, Some(0.2));
         parse(json!({"type":"turn_context","payload":{"model":"other"}}));
         let mut unknown = parse(json!({"type":"token_usage_record","payload":{
@@ -1712,6 +1746,7 @@ mod tests {
         }}))
         .unwrap();
         unknown.prepare_usage();
+        assert_eq!(unknown.telemetry.request.effort, None);
         assert_eq!(unknown.usage.cost, None);
     }
 

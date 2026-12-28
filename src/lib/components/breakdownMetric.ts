@@ -1,6 +1,56 @@
-import type { DeviceSummary, ProfileUsage, ProjectUsage, ScopeUsageSummary } from "../types/index.js";
+import { agentName, type RequestWindow } from "../monitor/types";
+import type { DeviceSummary, ModelRateSummary, ModelSummary, ProfileUsage, ProjectUsage, ScopeUsageSummary } from "../types/index.js";
 
 export type BreakdownMetric = "cost" | "tokens";
+
+/** 显示名称只用于阅读，追溯需要原始型号和供应商。 */
+export type UsageVariant = ModelRateSummary & {
+  model: string;
+  name: string;
+  provider?: string;
+};
+
+export type UsageGroup = ModelSummary & { variants: UsageVariant[] };
+
+/** 来源与模型视图复用同一组逐笔计价结果，不从时间桶猜测强度或单价。 */
+export function usageGroups(models: ModelSummary[], byAgent: boolean, metric: BreakdownMetric): UsageGroup[] {
+  const rows = new Map<string, UsageGroup>();
+  for (const model of models) {
+    const id = model.model_key.split("\x1f", 1)[0];
+    if (!byAgent) rows.set(model.model_key, { ...model, variants: [] });
+    for (const rate of model.rates ?? []) {
+      const key = byAgent ? rate.agent : model.model_key;
+      let row = rows.get(key);
+      if (!row) {
+        row = {
+          model_key: key, display_name: agentName(key), tokens: 0, cost: 0,
+          pricing_available: true, change_stats: null, variants: [],
+        };
+        rows.set(key, row);
+      }
+      if (byAgent) {
+        row.cost += rate.cost;
+        row.tokens += rate.tokens;
+        if (!rate.rate) row.pricing_available = false;
+      }
+      row.variants.push({ ...rate, model: id, name: model.display_name, provider: model.provider });
+    }
+  }
+  // 主行展示实际存在的最高用量组合，避免把不同模型的强度和单价拼在一起。
+  const compare = (a: UsageVariant, b: UsageVariant) => b[metric] - a[metric] || b.tokens - a.tokens;
+  for (const row of rows.values()) row.variants.sort(compare);
+  return [...rows.values()];
+}
+
+/** 保留未记录字段的空值，区分“未记录强度”和“所有强度”。 */
+export function variantScope(variant: UsageVariant): Pick<RequestWindow, "agent" | "model" | "band"> {
+  const { model, provider, agent, effort, rate, issue } = variant;
+  return {
+    agent,
+    model: provider ? model + " · " + provider : model,
+    band: { effort, rate: rate ?? null, issue: issue ?? null },
+  };
+}
 
 export function projectKey(p: Pick<ProjectUsage, "path">): string {
   return p.path ?? "";

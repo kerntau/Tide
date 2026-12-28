@@ -62,8 +62,16 @@ export const activityLabels = {
   timeout: "超时", error: "出错", quiet: "长时间无更新", idle: "空闲",
 } as const;
 
+/** 从计费分组追溯时沿用原始计费字段，不能把显示名当搜索词。 */
+export type BandFilter = {
+  effort: string | null;
+  rate: NonNullable<RequestRow["rate"]> | null;
+  issue: RequestRow["price_issue"] | null;
+};
+
 /** 时间区间以本地日志的计入时间为准，起始秒包含在内，截止秒不包含。 */
 export type RequestWindow = {
+  band?: BandFilter;
   bucket?: string;
   since: number;
   until: number;
@@ -150,7 +158,7 @@ export type RequestRow = {
     write: number;
     long_write: number;
     cny: boolean;
-    service: "standard" | "fast" | "ultrafast" | "batch" | "flex";
+    service: "standard" | "fast" | "priority" | "ultrafast" | "batch" | "flex";
     threshold: number | null;
     tier: "standard" | "long" | "peak" | "off_peak";
   };
@@ -181,6 +189,7 @@ export type RequestRow = {
 
 /** 与 Rust 端的筛选范围一致，时间边界按用量写入秒数计算。 */
 export type HistoryQuery = {
+  band?: BandFilter;
   end: number; recent: boolean; since: number; until: number; day: string;
   agent: string; model: string; session: string; issue: string; split: boolean;
   search: string; sort: string; descending: boolean;

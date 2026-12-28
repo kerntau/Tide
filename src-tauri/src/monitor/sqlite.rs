@@ -477,6 +477,14 @@ fn antigravity_model_by_enum(enum_id: u64) -> Option<&'static str> {
     })
 }
 
+fn antigravity_effort(level: &str) -> Option<String> {
+    let value = level.trim().to_ascii_lowercase();
+    match value.as_str() {
+        "low" | "medium" | "high" | "xhigh" | "max" | "minimal" | "adaptive" => Some(value),
+        _ => None,
+    }
+}
+
 /// `trajectory_metadata_blob.#1.#1` 的 workspace URI → 项目名。
 fn antigravity_workspace(blob: &[u8]) -> Option<String> {
     let fields = parse_proto(blob);
@@ -575,6 +583,21 @@ fn antigravity_step_event(
         .unwrap_or(idx);
     let gen = generation::read(conn, gen_idx, &usage.response_id).unwrap_or_default();
     let sent = antigravity_model_by_enum(model_enum).map(str::to_owned);
+    // 按当前响应的显示名取推理级别，再回退至已知的模型枚举。不能从思考 Token 数推断。
+    let effort = gen
+        .display
+        .as_deref()
+        .and_then(|text| {
+            text.strip_suffix(')')?
+                .rsplit_once('(')
+                .map(|(_, level)| level)
+        })
+        .and_then(antigravity_effort)
+        .or_else(|| {
+            sent.as_deref()?
+                .rsplit_once('-')
+                .and_then(|(_, level)| antigravity_effort(level))
+        });
     let model = sent
         .clone()
         .or_else(|| gen.actual.clone())
@@ -624,6 +647,7 @@ fn antigravity_step_event(
             request: Metadata {
                 requested,
                 sent,
+                effort,
                 actual: gen.actual,
                 start,
                 end,
@@ -985,6 +1009,7 @@ mod tests {
         let row = &sample.requests[0];
         assert_eq!(row.actual.as_deref(), Some("gemini-4-neon-h"));
         assert_eq!(row.display_model.as_deref(), Some("Gemini Neon (Medium)"));
+        assert_eq!(row.effort.as_deref(), Some("medium"));
         assert_eq!(row.model, "gemini-4-neon");
         assert_eq!(row.provider.as_deref(), Some("google-gemini"));
         assert_eq!(

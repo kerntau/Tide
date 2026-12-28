@@ -1,13 +1,16 @@
 //! 在本地索引上完成筛选、统计与翻页，渲染进程只接收可见的请求。
 use super::{History, Request};
-use crate::monitor::{pricing::Rate, Activity, AgentKind, SLOW_MS};
+use crate::monitor::{
+    pricing::{PriceIssue, Rate},
+    Activity, AgentKind, SLOW_MS,
+};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 
 const PAGE_SIZE: usize = 50;
 
-#[derive(Default, Debug, Clone, Deserialize, PartialEq, Eq)]
+#[derive(Default, Debug, Clone, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Query {
     end: usize,
@@ -18,11 +21,30 @@ pub(crate) struct Query {
     agent: String,
     session: String,
     model: String,
+    band: Option<BandFilter>,
     split: bool,
     search: String,
     issue: String,
     sort: String,
     descending: bool,
+}
+
+/// 看板向下追溯时按真实字段精确匹配。“未记录强度”和未指定筛选条件含义不同。
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+struct BandFilter {
+    effort: Option<String>,
+    // 同一服务可能在不同生效日期使用不同单价，必须与看板聚合条件相同。
+    rate: Option<Rate>,
+    issue: Option<PriceIssue>,
+}
+
+impl BandFilter {
+    fn matches(&self, row: &Request) -> bool {
+        row.usage.messages > 0
+            && row.effort == self.effort
+            && row.price_issue == self.issue
+            && row.rate == self.rate
+    }
 }
 
 #[derive(Default, Clone, Serialize)]
@@ -188,6 +210,23 @@ impl Request {
                     && s.to_lowercase().contains(term))
         }) {
             return true;
+        }
+        // 中文筛选与界面显示采用同一档位名。固定强度精确匹配，不能把“高”混到“极高”。
+        if let Some(level) = self.effort.as_deref() {
+            let label = match level.to_ascii_lowercase().as_str() {
+                "persistent" => "持续推理",
+                "minimal" => "极低",
+                "low" => "低",
+                "medium" => "中",
+                "high" => "高",
+                "xhigh" => "极高",
+                "max" => "最高",
+                "adaptive" => "自适应",
+                _ => "",
+            };
+            if !label.is_empty() && term == label {
+                return true;
+            }
         }
         if self.rate.map_or_else(
             || "未计价 unpriced".contains(term),
@@ -414,6 +453,7 @@ impl History {
                 || (!query.model.is_empty()
                     && query.model != group.0
                     && target.is_none_or(|(name, source)| group != (name, Some(source))))
+                || query.band.as_ref().is_some_and(|band| !band.matches(r))
                 || !r.matches_text(&query.search, &names, &hints)
                 || !analysis.issues.matches(r, &query.issue)
             {
@@ -483,7 +523,7 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::monitor::Usage;
+    use crate::monitor::{pricing::Service, Usage};
 
     fn append(history: &mut History, at: i64, agent: &str) {
         let index = history.rows.len();
@@ -513,6 +553,34 @@ mod tests {
             ..Default::default()
         });
         history.index_visible(index);
+    }
+
+    #[test]
+    fn drill_down_matches_only_the_selected_effort_and_rate() {
+        let mut history = History::default();
+        for (t, effort, service) in [
+            (1, Some("high"), Service::Priority),
+            (2, Some("high"), Service::Standard),
+            (3, Some("low"), Service::Priority),
+            (4, None, Service::Priority),
+        ] {
+            append(&mut history, t, "antigravity");
+            let row = history.rows.last_mut().unwrap();
+            std::sync::Arc::get_mut(&mut row.source).unwrap().effort = effort.map(str::to_owned);
+            row.rate =
+                crate::monitor::pricing::quote("gemini-4-carbon", &row.usage, t, service, false)
+                    .ok();
+        }
+        for (effort, expected) in [(Some("high"), 1), (None, 4)] {
+            let query = serde_json::from_value(serde_json::json!({
+                "end": history.len(),
+                "band": { "effort": effort, "rate": history.rows[0].rate }
+            }))
+            .unwrap();
+            let page = history.query(query, 0, None);
+            assert_eq!(page.count, 1);
+            assert_eq!(page.rows[0].recorded_at, expected);
+        }
     }
 
     #[test]

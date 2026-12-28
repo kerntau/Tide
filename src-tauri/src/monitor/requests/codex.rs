@@ -88,7 +88,10 @@ impl CodexState {
                     self.turn = Some(turn);
                 }
                 self.requested = label(&p["model"]);
-                self.effort = label(&p["effort"]).or_else(|| label(&p["reasoning_effort"]));
+                self.effort = label(&p["effort"])
+                    .or_else(|| label(&p["reasoning_effort"]))
+                    .or_else(|| label(&p["reasoning"]["effort"]))
+                    .or_else(|| label(&p["collaboration_mode"]["settings"]["reasoning_effort"]));
             }
             "event_msg" if matches!(sub, "task_started" | "turn_started" | "turn_aborted") => {
                 self.turn = label(&p["turn_id"]);
@@ -164,7 +167,14 @@ impl CodexState {
         let result = Metadata {
             turn: label(&p["turn_id"]).or_else(|| self.turn.clone()),
             requested: self.requested.clone(),
-            effort: label(&p["reasoning_effort"]).or_else(|| self.effort.clone()),
+            effort: label(&p["response"]["reasoning"]["effort"])
+                .or_else(|| label(&p["response"]["reasoning_effort"]))
+                .or_else(|| label(&p["info"]["response"]["reasoning"]["effort"]))
+                .or_else(|| label(&p["info"]["reasoning_effort"]))
+                .or_else(|| label(&p["reasoning_effort"]))
+                .or_else(|| label(&p["reasoning"]["effort"]))
+                .or_else(|| label(&p["effort"]))
+                .or_else(|| self.effort.clone()),
             sent: label(&p["sent_model"]),
             actual: label(&p["response"]["model"]).or_else(|| label(&p["actual_model"])),
             start: self.start.or(self.boundary),

@@ -7,6 +7,8 @@ import {
   scopePercent,
   sessionTarget,
   sharePercent,
+  usageGroups,
+  variantScope,
   sortDevices,
   sortProfiles,
   sortProjects,
@@ -124,5 +126,27 @@ describe("breakdownMetric", () => {
     expect(sortDevices(list, "tokens").map((d) => d.device)).toEqual([
       "local-box", "remote-tie-high-cost", "remote-token-heavy", "remote-expensive",
     ]);
+  });
+});
+
+
+it("按来源汇总保留同一请求的计费与推理组合，追溯保留供应商和空值", () => {
+  const common = { agent: "codex", confirmed: 0, issue: null, count: 1 };
+  const rate = { input: 8, output: 40, read: .4, write: 10, long_write: 20, cny: false,
+    service: "standard", tier: "standard", threshold: 272000 } as const;
+  const models = [{
+    display_name: "GPT-6.3 Astra", model_key: "gpt-6.3-astra\x1fone", provider: "one",
+    tokens: 105, cost: 3, change_stats: null,
+    rates: [
+      { ...common, rate, effort: "persistent", tokens: 100, cost: 1 },
+      { ...common, rate, effort: null, tokens: 5, cost: 2 },
+    ],
+  }];
+  const [source] = usageGroups(models, true, "tokens");
+  expect([source.tokens, source.cost, source.variants[0].effort]).toEqual([105, 3, "persistent"]);
+  const [model] = usageGroups(models, false, "cost");
+  expect(variantScope(model.variants[0])).toEqual({
+    model: "gpt-6.3-astra · one", agent: "codex",
+    band: { effort: null, rate, issue: null },
   });
 });

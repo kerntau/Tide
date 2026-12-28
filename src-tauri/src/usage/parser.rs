@@ -116,16 +116,21 @@ impl SegmentAgg {
         self.add(row);
         let cost = row.usage.cost.unwrap_or_default();
         let tokens = row.usage.total_tokens();
-        if let Some(band) = self
-            .rates
-            .iter_mut()
-            .find(|b| b.rate == row.rate && b.issue == row.price_issue)
-        {
+        if let Some(band) = self.rates.iter_mut().find(|b| {
+            b.rate == row.rate
+                && b.issue == row.price_issue
+                && b.agent == row.agent
+                && b.effort == row.effort
+        }) {
             band.count += 1;
+            band.confirmed += u64::from(row.actual.is_some());
             band.tokens += tokens;
             band.cost += cost;
         } else {
             self.rates.push(ModelRateSummary {
+                agent: row.agent.clone(),
+                effort: row.effort.clone(),
+                confirmed: u64::from(row.actual.is_some()),
                 rate: row.rate,
                 issue: row.price_issue,
                 count: 1,

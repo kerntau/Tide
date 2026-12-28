@@ -1,4 +1,6 @@
 <script lang="ts">
+  import PriceTier from "./PriceTier.svelte";
+  import EffortBadge from "./EffortBadge.svelte";
   import { localNotice, msg } from "../i18n/desktop.js";
   import { intlLocale, isEnglish } from "../i18n/language.js";
   import { tick } from "svelte";
@@ -10,7 +12,7 @@
   import {
     REQUEST_LOG_COLUMNS, resolveRequestLogColumns, requestLogPinnedStart, setRequestLogColumn,
     TOGGLEABLE_REQUEST_LOG_COLUMNS, formatCompact, hitRate, failed, modelName,
-    statusText, requestModel, displayModel, providerName, modelRoute, feeLines, priceBand, priceRule, priceIssue, type RequestLogColumnId,
+    statusText, requestModel, displayModel, modelWithoutEffort, effortLabel, providerName, modelRoute, feeLines, priceBand, priceRule, priceIssue, type RequestLogColumnId,
   } from "./requestLog";
 
   let { snapshot: live, currency, visible, splitProviders }: {
@@ -123,7 +125,7 @@
   let historyCount = $derived(snapshot.history_count);
   let query = $derived<HistoryQuery>({
     end: historyCount, recent: range === "recent", since, until: interval?.until ?? 0,
-    day: scopeDay, agent, session: exactSession, model, split: splitProviders, search, issue, sort, descending,
+    day: scopeDay, band: interval?.band, agent, session: exactSession, model, split: splitProviders, search, issue, sort, descending,
   });
   let revision = $derived(snapshot.history_revision);
   $effect(() => {
@@ -223,6 +225,11 @@
     model = scope.model ?? "";
     exactSession = scope.session ?? "";
     issue = scope.issue ?? "";
+  }
+
+  function clearBand() {
+    if (interval?.band) interval = { ...interval, band: undefined };
+    changePage(0);
   }
 
   /** 从快捷操作打开全局搜索或最近的异常事件。 */
@@ -335,11 +342,11 @@
       <Icon name="search" size={16} />
       <input bind:this={searchInput} type="search" aria-label={msg("搜索请求")} placeholder={msg("搜索模型、供应商、项目或会话")} bind:value={filter} oninput={() => changePage(0)} />
     </label>
-    <select class="agent-filter" aria-label={msg("筛选 Agent")} bind:value={agent} onchange={() => { exactSession = ""; model = ""; changePage(0); }}>
+    <select class="agent-filter" aria-label={msg("筛选 Agent")} bind:value={agent} onchange={() => { exactSession = ""; model = ""; clearBand(); }}>
       <option value="">{msg("全部 Agent")}</option>
       {#each agents as id}<option value={id}>{agentName(id)}</option>{/each}
     </select>
-    <select class="model-filter" aria-label={msg("筛选模型")} bind:value={model} onchange={() => changePage(0)}>
+    <select class="model-filter" aria-label={msg("筛选模型")} bind:value={model} onchange={clearBand}>
       <option value="">{msg("全部模型")}</option>
       {#each models as name}<option value={name}>{modelName(name)}</option>{/each}
     </select>
@@ -376,6 +383,13 @@
     </div>
   </div>
   <div class="diagnostics" role="group" aria-label={msg("按记录状态筛选")}>
+    {#if interval?.band}
+      <button class="band-filter" onclick={clearBand} title={msg("取消强度与计费档筛选")}>
+        {#if interval.band.effort}<EffortBadge value={interval.band.effort} />{:else}{msg("未记录强度")}{/if}
+        {priceBand(interval.band.rate)}
+        <Icon name="close" size={12} />
+      </button>
+    {/if}
     <button aria-pressed={!issue} onclick={() => { issue = ""; changePage(0); }}>{msg("全部状态")}</button>
     {#each issues as [key, label]}
       {@const amount = result?.issues[key] ?? 0}
@@ -448,10 +462,15 @@
                   <div class="agent" title={agentName(row.agent)}><Mark id={row.agent} size={17} /><span>{agentName(row.agent)}</span></div>
                 {:else if id === "model"}
                   {@const name = requestModel(row)}
-                  {@const display = displayModel(row)}
-                  <button class="model" class:identified={!!row.display_model} class:muted={!name} onclick={() => showRequest(row, true)}
-                    title={[name ? display : msg("会话未提供模型"), row.actual !== display && row.actual, row.usage.messages && priceBand(row.rate), msg("查看明细")].filter(Boolean).join(" · ")}>{display}</button>
-                  {#if !compact && row.display_model && row.actual && row.actual !== display && !columns.includes("actual")}
+                  {@const nameOnly = modelWithoutEffort(displayModel(row), row.effort)}
+                  {@const inlineEffort = !columns.includes("effort") && row.effort}
+                  <button class="model" class:identified={!!row.display_model} class:with-effort={!!inlineEffort}
+                    class:muted={!name} onclick={() => showRequest(row, true)}
+                    title={[name ? nameOnly : msg("会话未提供模型"), row.effort && effortLabel(row.effort), row.actual !== nameOnly && row.actual, row.usage.messages && priceBand(row.rate), msg("查看明细")].filter(Boolean).join(" · ")}>
+                    <span class="model-text">{nameOnly}</span>
+                    {#if inlineEffort}<EffortBadge value={inlineEffort} compact />{/if}
+                  </button>
+                  {#if !compact && row.display_model && row.actual && row.actual !== nameOnly && !columns.includes("actual")}
                     <small class="response-model" title={msg("实际模型 · ") + row.actual}>{row.actual}</small>
                   {/if}
                   {#if !compact && aliasHint(row)}
@@ -474,7 +493,7 @@
                   {/if}
                 {:else if id === 'requested' || id === 'sent' || id === 'actual'}
                   <div class={['model', { muted: !row[id] }]} title={row[id] ?? msg("会话未提供{0}", labels[id])}>{modelName(row[id])}</div>
-                {:else if id === 'effort'}{row.effort ?? '—'}
+                {:else if id === 'effort'}<EffortBadge value={row.effort} />
                 {:else if id === 'input' || id === 'output' || id === 'cache_read' || id === 'cache_write'}
                   <span class={{ muted: !row.usage[id] }} title={fmtInt(row.usage[id])}>{row.usage.messages ? formatCompact(row.usage[id]) : '—'}</span>
                 {:else if id === 'hitRate'}{hitRate(row.usage)}
@@ -483,7 +502,7 @@
                     <button class="fee" class:cost={row.usage.cost != null} onclick={() => showRequest(row, true)}
                       title={row.usage.cost == null ? priceIssue(row.price_issue) : priceBand(row.rate) + " · " + fmtPreciseCost(row.usage.cost) + msg(" · 查看计费明细")}>
                       {row.usage.cost == null ? msg("未计价") : fmtCost(row.usage.cost, currency)}
-                      {#if !compact && row.rate}<small>{priceBand(row.rate)}</small>{/if}
+                      {#if !compact && row.rate}<small><PriceTier rate={row.rate} /></small>{/if}
                     </button>
                   {:else}—{/if}
                 {:else if id === 'duration_ms' || id === 'first_ms'}
@@ -553,7 +572,8 @@
       {:else}
         <dt>{msg("模型")}</dt><dd>—</dd>
       {/each}
-      {#if selected.effort}<dt>{msg("推理强度")}</dt><dd>{selected.effort}</dd>{/if}
+      <dt>{selected.effort === "persistent" ? msg("推理模式") : msg("推理强度")}</dt>
+      <dd>{#if selected.effort}<EffortBadge value={selected.effort} />{:else}{msg("会话未记录")}{/if}</dd>
     </dl>
     {#if selected.usage.messages}
       <dl>
@@ -567,7 +587,7 @@
         <dt>{msg("缓存写入 / 读取")}</dt><dd>{fmtInt(selected.usage.cache_write)} / {fmtInt(selected.usage.cache_read)}</dd>
         <dt>{msg("缓存命中率")}</dt><dd>{hitRate(selected.usage)}</dd>
         <dt>{msg("预估费用")}</dt><dd class="cost">{selected.usage.cost == null ? msg("未计价") : fmtCost(selected.usage.cost, currency)}</dd>
-        {#if selected.rate}<dt>{msg("计费档位")}</dt><dd>{priceBand(selected.rate)}</dd>{/if}
+        {#if selected.rate}<dt>{msg("计费档位")}</dt><dd><PriceTier rate={selected.rate} /></dd>{/if}
       </dl>
       {#if selected.rate}
         {@const rate = selected.rate}
@@ -576,6 +596,7 @@
         <details class="pricing" bind:open={showFees}>
           <summary>{msg("计费明细 ·")} {modelName(requestModel(selected))}</summary>
           {#if rule}<p class="rate-rule">{rule}</p>{/if}
+          {#if rate.service === "standard"}<p class="rate-rule">{msg("未记录服务档时按标准服务估算，推理设置不决定服务档。")}</p>{/if}
           <div class="formula">
             <span>{msg("计费项")}</span><span>{msg("Token")}</span><span>{msg("单价 / 百万")}</span><span>{msg("小计")}</span>
             {#each feeLines(selected) as line}
@@ -619,6 +640,7 @@
   .diagnostics { flex-shrink: 0; gap: 4px; padding: 0 0 9px; color: var(--secondary); font-size: 12px; white-space: nowrap; overflow-x: auto }
   .diagnostics button, .follow { gap: 6px; padding: 4px 8px; font-weight: 500; border-radius: 6px; transition: background-color .14s, color .14s }
   .diagnostics b { font-size: 11px; font-weight: 600; color: var(--secondary) }
+  .diagnostics .band-filter { background: var(--soft); color: var(--ink) }
   .diagnostics button:disabled { color: var(--secondary); cursor: default }
   .diagnostics button:disabled b { color: var(--muted) }
   .diagnostics button:enabled:hover { color: var(--ink); background: var(--soft) }
@@ -679,6 +701,8 @@
   .pricing summary { cursor: var(--cursor-action); color: var(--accent); padding: 10px 0; font-weight: 500 }
   button.model { text-align: left; white-space: nowrap; font: inherit }
   button.model.identified, td small.response-model { max-width: 174px; }
+  button.model.with-effort { display: flex; align-items: center; gap: 5px; max-width: clamp(162px, 15vw, 224px); }
+  .model-text { overflow: hidden; text-overflow: ellipsis; }
   .fee small { max-width: 88px; margin-inline-start: auto; font-size: 11px; line-height: 1.1 }
   .fee { color: var(--muted); text-align: right; font: inherit; font-variant-numeric: tabular-nums }
   .fee.cost { color: var(--ink) }
@@ -785,6 +809,11 @@
     table { --time-width: 83px }
     .agent { max-width: 114px; gap: 5px; overflow: hidden }
     .model { max-width: 115px }
+    button.model.with-effort { max-width: 119px; flex-direction: column; align-items: start; gap: 1px; }
+    .model-text { max-width: 100%; line-height: 15px; }
+    .compact button.model.with-effort { flex-direction: row; gap: 4px; }
+    .compact .with-effort :global(.effort-badge:has(svg) > span) { display: none; }
+    .with-effort + .response-model { display: none; }
     td, th { padding-inline: 5px }
     .col-time { padding-left: 10px }
     .search { flex-basis: 150px }

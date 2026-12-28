@@ -1,8 +1,10 @@
 <script lang="ts">
+  import EffortBadge from "./EffortBadge.svelte";
+  import RequestLink from "./RequestLink.svelte";
   import { localModelLabel, msg } from "../i18n/desktop.js";
   import Icon from "./Icon.svelte";
   import Mark from "./Mark.svelte";
-  import { displayModel, hitRate, modelName } from "./requestLog";
+  import { displayModel, hitRate, modelName, modelWithoutEffort } from "./requestLog";
   import {
     activityLabels, agentName, fmtAgo, fmtCompact, fmtCost, fmtDuration, fmtLatency,
     fmtMemory, fmtPercent, totalTokens, type AgentSnapshot, type Snapshot, type Timing, type Currency, type RequestWindow, type PerformanceRow,
@@ -92,7 +94,9 @@
                   </span>
                 </div>
                 <div class="row-sub" title={row.id}>
-                  {row.project ? agentName(row.agent) + ' · ' : ''}{row.last_request ? displayModel(row.last_request) : modelName(row.model) || msg("未知模型")} · {row.id.slice(0, 8)}
+                  {row.project ? agentName(row.agent) + ' · ' : ''}{row.last_request ? modelWithoutEffort(displayModel(row.last_request), row.last_request.effort) : modelName(row.model) || msg("未知模型")}
+                  {#if row.last_request?.effort}<EffortBadge value={row.last_request.effort} compact />{/if}
+                  · {row.id.slice(0, 8)}
                 </div>
               </div>
               <div class="session-stats pid">
@@ -125,9 +129,8 @@
             </div>
           </details>
           {#if row.has_requests}
-            <button type="button" class="session-link direct"
-              aria-label={msg("查看请求 · ") + (row.project || agentName(row.agent)) + " · " + row.id.slice(0, 8)}
-              onclick={() => openSession(row.id, row.agent)}>{msg("查看请求")}</button>
+            <RequestLink scope={(row.project || agentName(row.agent)) + " · " + row.id.slice(0, 8)}
+              onclick={() => openSession(row.id, row.agent)} />
           {/if}
         </div>
       {:else}

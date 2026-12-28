@@ -162,6 +162,10 @@ pub struct ChartSegment {
 /// 按已命中的原币费率归组，保留各档用量和逐笔估算合计。
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub(crate) struct ModelRateSummary {
+    pub(crate) agent: String,
+    pub(crate) effort: Option<String>,
+    /// 有返回型号的记录数。只有请求名时不可当作已确认返回。
+    pub(crate) confirmed: u64,
     pub(crate) rate: Option<crate::monitor::pricing::Rate>,
     pub(crate) issue: Option<crate::monitor::pricing::PriceIssue>,
     pub(crate) count: u64,

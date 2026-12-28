@@ -78,14 +78,20 @@ export interface ChartSegment {
   pricing_available?: boolean;
 }
 
+/** 仅汇总相同来源、型号、推理强度、服务档和上下文档的请求。 */
+export interface ModelRateSummary {
+  agent: string;
+  effort: string | null;
+  confirmed: number;
+  rate: import("../monitor/types").RequestRow["rate"] | null;
+  issue: import("../monitor/types").RequestRow["price_issue"] | null;
+  count: number;
+  tokens: number;
+  cost: number;
+}
+
 export interface ModelSummary {
-  rates?: {
-    rate: import("../monitor/types").RequestRow["rate"] | null;
-    issue: import("../monitor/types").RequestRow["price_issue"] | null;
-    count: number;
-    tokens: number;
-    cost: number;
-  }[];
+  rates?: ModelRateSummary[];
   provider?: string;
   display_name: string;
   model_key: string;

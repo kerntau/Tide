@@ -110,11 +110,39 @@ export function requestModel(row: RequestRow): string {
 }
 
 const tiers = { standard: "标准", long: "长上下文", peak: "高峰时段", off_peak: "空闲时段" } as const;
-const services = { standard: "", fast: "快速", ultrafast: "超快速", batch: "批量", flex: "弹性" } as const;
+const services = { standard: "", fast: "快速", priority: "优先", ultrafast: "超快速", batch: "批量", flex: "弹性" } as const;
+
+const effortLabels: Record<string, Parameters<typeof msg>[0]> = {
+  persistent: "持续推理", minimal: "极低", low: "低", medium: "中", high: "高",
+  xhigh: "极高", max: "最高", adaptive: "自适应",
+};
+
+/** 只格式化日志记录的推理设置。Persistent 是推理模式，Ultra 不等于 Ultrafast。 */
+export function effortLabel(value: string | null | undefined): string {
+  const level = value?.trim();
+  if (!level) return "—";
+  const key = level.toLowerCase();
+  return Object.hasOwn(effortLabels, key) ? msg(effortLabels[key]) : level.charAt(0).toUpperCase() + level.slice(1);
+}
+
+/** 保留本机模型的原始字段，避免把推理模式误认为按量计费套餐。 */
+export function effortHint(value: string | null | undefined): string {
+  if (!value) return msg("会话未记录");
+  const mode = value.toLowerCase() === "persistent" ? msg("推理模式") : msg("推理强度");
+  const label = effortLabel(value);
+  return [mode, label, label.toLowerCase() !== value.toLowerCase() && value].filter(Boolean).join(" · ");
+}
+
+/** 仅当客户端括号内容与已知强度相符时拆分，保留型号和其他版本后缀。 */
+export function modelWithoutEffort(name: string, effort: string | null | undefined): string {
+  const suffix = name.match(/\s+\(([^()]+)\)$/);
+  return suffix && suffix[1].trim().toLowerCase() === effort?.trim().toLowerCase()
+    ? name.slice(0, suffix.index) : name;
+}
 
 /** 使用后端已经匹配的档位，界面不再按模型名推算费率。 */
-export function priceBand(rate: RequestRow["rate"]) {
-  if (!rate) return msg("未计价");
+export function priceBand(rate: RequestRow["rate"] | null) {
+  if (!rate?.tier || !rate.service) return msg("未计价");
   const service = services[rate.service];
   const tier = rate.tier === "standard" && rate.threshold ? "短上下文" : tiers[rate.tier];
   if (!service) return msg(tier);
@@ -261,6 +289,11 @@ export function statusText(row: RequestRow) {
 /** 保留原始名称作为搜索和悬停依据。 */
 export function modelName(model: string | null) {
   if (!model) return "—";
-  return localModelLabel(model).replace(/^([^/]+\/)?gpt-([0-9.]+)-(astra|sol|terra|luna)(?=$| · )/i,
-    (_, _source, version, family) => "GPT-" + version + " " + family[0].toUpperCase() + family.slice(1));
+  return localModelLabel(model)
+    .replace(/^([^/]+\/)?gpt[ -]([0-9.]+)[ -](astra|sol|terra|luna)(?=$| · )/i,
+      (_, _source, version, family) => "GPT-" + version + " " + family[0].toUpperCase() + family.slice(1))
+    .replace(/^Gemini (\d+(?:\.\d+)?) (carbon|neon|hydrogen|helium)\b/i,
+      (_, version, family) => "Gemini " + version + " " + family[0].toUpperCase() + family.slice(1))
+    .replace(/^DeepSeek v([\d.]+) (flash|pro)\b/i,
+      (_, version, family) => "DeepSeek V" + version + " " + family[0].toUpperCase() + family.slice(1));
 }

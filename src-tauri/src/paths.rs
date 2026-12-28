@@ -186,6 +186,81 @@ pub fn accessed_paths() -> Vec<AccessedPath> {
     paths
 }
 
+/// 只解析固定应用的本地图标，不接受前端路径、远程共享或安装程序命令。
+#[cfg(windows)]
+pub(crate) fn agent_icon_files() -> Vec<(&'static str, PathBuf)> {
+    use crate::monitor::AgentKind;
+    use windows_registry::CURRENT_USER;
+
+    let mut paths = Vec::new();
+    if let Some(programs) = dirs::data_local_dir().map(|dir| dir.join("Programs")) {
+        paths.push((
+            AgentKind::Antigravity.id(),
+            programs.join(r"Antigravity\resources\app.asar.unpacked\icon.ico"),
+        ));
+        paths.push((
+            AgentKind::Dsh.id(),
+            programs.join(r"DeepSeek Harness\resources\icon.png"),
+        ));
+        paths.push((
+            AgentKind::PiDesktop.id(),
+            programs.join(r"PI-Desktop\resources\app-icon.ico"),
+        ));
+        paths.push((
+            AgentKind::MiniMax.id(),
+            programs.join(r"MiniMax Code\resources\resources\icon.ico"),
+        ));
+    }
+    if let Some(programs) = env::var_os("ProgramFiles") {
+        paths.push((
+            AgentKind::PiDesktop.id(),
+            PathBuf::from(programs).join(r"PI-Desktop\resources\app-icon.ico"),
+        ));
+    }
+
+    // MiniMax 允许安装到自选磁盘，只借注册项确定目录，不使用卸载器图标。
+    if let Some(parent) = CURRENT_USER
+        .open(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\f2219de5-6104-50ab-8a91-95ff0ef719de")
+        .and_then(|key| key.get_string("DisplayIcon"))
+        .ok()
+        .map(|value| PathBuf::from(value.trim_end_matches(",0").trim_matches('"')))
+        .and_then(|path| path.parent().map(PathBuf::from))
+    {
+        paths.push((AgentKind::MiniMax.id(), parent.join(r"resources\resources\icon.ico")));
+    }
+    // MSIX 每次更新都会更改完整包名，按发布者和应用名匹配当前用户的安装包。
+    if let Ok(packages) = CURRENT_USER.open(r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages") {
+        if let Ok(names) = packages.keys() {
+            for name in names.filter(|s| s.starts_with("Claude_") && s.ends_with("__pzs8sxrjxfjjc")) {
+                if let Ok(root) = packages.open(name).and_then(|key| key.get_string("PackageRootFolder")) {
+                    let assets = PathBuf::from(root).join("Assets");
+                    for file in ["Square44x44Logo.targetsize-96_altform-lightunplated.png", "Square44x44Logo.targetsize-64.png", "Square44x44Logo.scale-200.png"] {
+                        paths.push((AgentKind::ClaudeDesktop.id(), assets.join(file)));
+                    }
+                }
+            }
+        }
+    }
+    paths.retain(|(_, path)| local_drive(path));
+    paths
+}
+
+#[cfg(windows)]
+fn local_drive(path: &std::path::Path) -> bool {
+    use std::path::{Component, Prefix};
+    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return false;
+    };
+    let Prefix::Disk(letter) = prefix.kind() else {
+        return false;
+    };
+    let root = [letter as u16, b':' as u16, b'\\' as u16, 0];
+    // 数组包含终止符，指针只在调用期间有效。仅允许本地固定盘。
+    path.is_absolute() && unsafe { GetDriveTypeW(root.as_ptr()) == 3 }
+}
+
 /// 默认目录：按本机已安装的 Agent 扫描会话日志；环境变量可覆盖部分路径（方便测试）。
 pub(crate) fn monitor_roots() -> crate::monitor::Roots {
     use crate::monitor::{AgentKind, Roots};

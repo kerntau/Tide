@@ -1,3 +1,4 @@
+mod agent_icons;
 mod commands;
 pub mod models;
 pub mod monitor;
@@ -339,6 +340,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             set_tray_language,
+            agent_icons::agent_icons,
             commands::snapshot,
             commands::history,
             commands::desktop_usage,

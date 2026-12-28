@@ -3768,11 +3768,13 @@ dependencies = [
 name = "tide"
 version = "0.26.3"
 dependencies = [
+ "base64 0.23.1",
  "cairo-rs",
  "chrono",
  "dirs 6.0.0",
  "filetime",
  "gtk",
+ "ico",
  "rusqlite",
  "rustc-hash",
  "serde",
@@ -3789,6 +3791,7 @@ dependencies = [
  "webview2-com",
  "windows 0.61.3",
  "windows-core 0.62.2",
+ "windows-registry",
  "windows-sys 0.61.2",
  "zstd",
 ]

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RequestLink from "./RequestLink.svelte";
   import { msg } from "../i18n/desktop.js";
   import ChartTooltip from "../components/ChartTooltip.svelte";
   import { liveSeries } from "./agentOverview";
@@ -129,7 +130,7 @@
         <div>{msg("输出")} <b>{fmtInt(current.output)}{msg(" Token")}</b></div>
         <div>{msg("吞吐量")} <b>{current.speed.toFixed(1)} tok/s</b></div>
         <div>{msg("缓存命中")} <b>{fmtPercent(current.hit)}</b></div>
-        {#if current.output || current.hit != null}<p>{msg("查看时段请求 →")}</p>{/if}
+        {#if current.output || current.hit != null}<p><RequestLink /></p>{/if}
       </div>
     {/if}
   </ChartTooltip>

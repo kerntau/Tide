@@ -38,6 +38,10 @@ cairo-rs = "0.22"
 [target.'cfg(target_os = "windows")'.dependencies]
 # 与 Tauri 的 WebView2 接口共用同一组已锁定的绑定。
 webview2-com = "0.39"
+# 复用锁文件已有的 Windows 注册表和图标解码依赖，不启动外部提取程序。
+windows-registry = "0.101"
+ico = "0.6"
+base64 = "0.23"
 windows-core = "0.62"
 windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_EnhancedStorage", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem"] }
 windows-sys = { version = "0.61.2", features = ["Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_System_IO", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_Graphics_Dwm", "Win32_Storage_FileSystem", "Wdk_Storage_FileSystem"] }

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 const CNY_PER_USD: f64 = include!("cnyRate.json");
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Tier {
     Standard,
@@ -23,6 +23,7 @@ pub(crate) enum Service {
     #[default]
     Standard,
     Fast,
+    Priority,
     Ultrafast,
     Batch,
     Flex,
@@ -31,8 +32,9 @@ pub(crate) enum Service {
 
 impl Service {
     pub(super) fn from_log(value: &str) -> Self {
-        match value {
-            "fast" | "priority" => Self::Fast,
+        match value.trim().to_ascii_lowercase().as_str() {
+            "fast" => Self::Fast,
+            "priority" => Self::Priority,
             "ultrafast" => Self::Ultrafast,
             "batch" => Self::Batch,
             "flex" => Self::Flex,
@@ -87,6 +89,7 @@ impl Rate {
         };
         let service = match self.service {
             Service::Fast => "快速 fast",
+            Service::Priority => "优先 priority",
             Service::Ultrafast => "超快速 ultra-fast ultrafast",
             Service::Batch => "批量 batch",
             Service::Flex => "弹性 flex",
@@ -215,6 +218,12 @@ pub(super) fn quote(
         .input
         .saturating_add(usage.cache_read)
         .saturating_add(usage.cache_write);
+    // OpenAI 把 Priority 更名为 Fast。Gemini 的 Priority 是另一套费率，强度 High 与两者均无关。
+    let service = if model.starts_with("gpt-") && service == Service::Priority {
+        Service::Fast
+    } else {
+        service
+    };
     let (id, service) = match model.strip_suffix("-fast") {
         Some(id) if matches!(service, Service::Standard | Service::Fast) => (id, Service::Fast),
         Some(_) => return Err(PriceIssue::Service),
@@ -350,6 +359,11 @@ pub(super) fn quote(
         }
         (Service::Batch, "gpt-6.3-astra" | "gpt-6.2-astra" | "gpt-6.2-sol") => 0.5,
         (Service::Batch | Service::Flex, "gpt-6.1-terra" | "gpt-6-luna") => 0.5,
+        // https://aistudio.google.com/docs/pricing
+        (Service::Priority, "gemini-4-carbon" | "gemini-4-neon" | "gemini-helium") => 1.8,
+        (Service::Batch | Service::Flex, "gemini-4-carbon" | "gemini-4-neon" | "gemini-helium") => {
+            0.5
+        }
         (Service::Batch, _) if id.starts_with("claude-") => 0.5,
         _ => return Err(PriceIssue::Service),
     };
@@ -360,6 +374,29 @@ pub(super) fn quote(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thinking_level_and_service_tier_are_independent() {
+        let usage = Usage {
+            input: 1_000,
+            cache_read: 1_000,
+            output: 1_000,
+            reasoning: 800,
+            ..Default::default()
+        };
+        let model = model_id("gemini-4-carbon-high");
+        let amount = |service| {
+            quote(&model, &usage, 0, service, false)
+                .unwrap()
+                .cost(&usage, 0)
+        };
+        assert!((amount(Service::Standard) - 0.0242).abs() < 1e-10);
+        assert!((amount(Service::from_log("PRIORITY")) - 0.04356).abs() < 1e-10);
+        assert!((amount(Service::Flex) - 0.0121).abs() < 1e-10);
+        assert!(quote(&model, &usage, 0, Service::Fast, false).is_err());
+        let openai = quote("gpt-6.3-astra", &usage, 0, Service::Priority, false).unwrap();
+        assert_eq!(openai.service, Service::Fast);
+    }
 
     #[test]
     fn long_context_uses_full_input_and_ignores_reasoning_subset() {

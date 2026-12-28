@@ -1,13 +1,14 @@
 <script lang="ts">
   import { localNotice, msg } from "../i18n/desktop.js";
-  import { activeOffset, activePeriod, activeProvider, chartSegmentMode } from "../stores/usage.js";
+  import { activeOffset, activePeriod, activeProvider, chartMetric, chartSegmentMode } from "../stores/usage.js";
   import { invoke } from "@tauri-apps/api/core";
   import { onDestroy, untrack } from "svelte";
   import { tr } from "../i18n/index.js";
   import { fmtCompact, fmtInt, fmtPercent } from "../monitor/types";
   import type { Snapshot, Currency, RequestWindow } from "../monitor/types";
-  import type { UsagePayload, UsagePeriod, ModelSummary } from "../types/index.js";
+  import type { UsagePayload, UsagePeriod } from "../types/index.js";
   import { formatPeriodLabel } from "../utils/format.js";
+  import { usageGroups, variantScope, type UsageVariant, type UsageGroup } from "./breakdownMetric.js";
   import Breakdown from "./Breakdown.svelte";
   import Chart from "./Chart.svelte";
   import { chartRequestWindow } from "./chartBuckets.js";
@@ -51,37 +52,20 @@
   // 仅在表格和四行构成都能完整显示时并排布局，展开项目会话不改变图表位置。
   let byProject = $derived(includeProjects && !!data?.project_chart_buckets);
   let byAgent = $derived($chartSegmentMode === "agent" && !!data?.agent_chart_buckets?.length);
-  let summaries = $derived.by(() => {
-    if (!data || byProject) return [];
-    if (!byAgent) return data.model_breakdown;
-    const groups = new Map<string, ModelSummary>();
-    for (const bucket of data.agent_chart_buckets ?? []) {
-      for (const segment of bucket.segments) {
-        const id = segment.model_key;
-        const row = groups.get(id) ?? {
-          model_key: id, display_name: segment.model, tokens: 0, cost: 0, pricing_available: true, change_stats: null,
-        };
-        row.cost += segment.cost;
-        row.tokens += segment.tokens;
-        if (segment.pricing_available === false) row.pricing_available = false;
-        groups.set(id, row);
-      }
-    }
-    return [...groups.values()];
-  });
+  let summaries = $derived(!data || byProject ? [] : usageGroups(data.model_breakdown, byAgent, $chartMetric));
   let rowCount = $derived(byProject ? data?.project_stats?.length ?? 0 : summaries.length);
-  let rowHeight = $derived(!byAgent && !byProject && splitProviders ? 54 : 44);
 
-  function openGroup(row: ModelSummary) {
+  function openGroup(row: UsageGroup, variant?: UsageVariant) {
     if (!data?.request_window) return;
     const [since, until] = data.request_window;
     const agent = byAgent ? row.model_key : $activeProvider === "all" ? "" : $activeProvider;
     const raw = row.model_key.split("\x1f")[0];
-    openWindow({
-      since, until, agent, bucket: "period",
-      model: byAgent ? "" : row.provider ? raw + " · " + row.provider : raw,
-    });
+    const scope = variant ? variantScope(variant) : {
+      agent, model: byAgent ? "" : row.provider ? raw + " · " + row.provider : raw,
+    };
+    openWindow({ since, until, bucket: "period", ...scope });
   }
+
   function inspectBucket(key: string) {
     const bounds = data?.request_window && chartRequestWindow(key, data.request_window);
     if (!bounds) return;
@@ -89,7 +73,10 @@
     openWindow({ since, until, agent: $activeProvider === "all" ? "" : $activeProvider, bucket: key });
   }
 
-  let docked = $derived(rowCount > 0 && reportHeight >= 318 + rowHeight * rowCount);
+  let expandFirst = $derived(!byProject && rowCount <= 3 && reportHeight >= 390);
+  // 自动展开后给档位明细预留高度，空间不足就把 Token 构成固定在整张图的下方。
+  let detailHeight = $derived(expandFirst ? 91 + (summaries[0]?.variants.length ?? 0) * 59 : 0);
+  let docked = $derived(rowCount > 0 && reportHeight >= 345 + 53 * rowCount + detailHeight);
   let queued = false;
   let stopped = false;
 
@@ -207,6 +194,7 @@
                     bind:highlightedKey
                     models={summaries}
                     {byAgent} {openGroup}
+                    {expandFirst}
                     modelHints={snapshot.model_hints}
                     totalTokens={data.total_tokens}
                     {openSession}
@@ -327,18 +315,17 @@
     dt { grid-column: 1 / -1; }
   }
   .legend.docked { display: flex; flex-direction: column; min-height: 100%; }
-  .legend.docked :global(.model-row), .legend.docked :global(.agent-row) {
-    min-height: clamp(44px, 5.5vh, 54px);
-  }
+  .legend.docked { --row-size: 52px; }
+  .legend.docked :global(.bd) { flex: 1 0 auto; }
   .composition.docked {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto 1fr;
-    flex: 1 0 auto;
+    grid-template-rows: auto auto;
+    flex: 0 0 auto;
     padding: 14px var(--inset);
     gap: 8px;
   }
   .docked .composition-bar { display: none; }
-  .docked dl { grid-template-columns: 1fr; align-self: stretch; align-items: center; row-gap: 10px; }
+  .docked dl { grid-template-columns: 1fr; align-self: start; align-items: center; row-gap: 11px; }
   .docked dl div {
     display: grid;
     grid-template-columns: 1fr auto auto;
@@ -368,8 +355,8 @@
       height: 100%;
     }
     .legend.docked :global(.bd) { min-width: 0; overflow: auto; scrollbar-width: thin; }
-    .legend.docked :global(.model-row) { min-height: clamp(46px, 7vh, 64px); }
-    .composition.docked { border-top: 0; border-left: 1px solid var(--border); }
+    .composition.docked { border-top: 0; border-left: 1px solid var(--border); align-content: start; gap: 20px; }
+    .docked dl { row-gap: clamp(14px, 4cqh, 24px); }
   }
   .empty {
     background: var(--surface);
