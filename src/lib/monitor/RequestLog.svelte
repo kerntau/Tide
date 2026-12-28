@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { localNotice, msg } from "../i18n/desktop.js";
+  import { intlLocale, isEnglish } from "../i18n/language.js";
   import { tick } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import type { HistoryPage, HistoryQuery } from "./types";
@@ -7,7 +9,7 @@
   import { activityLabels, agentName, fmtInt, fmtCost, fmtTime, totalTokens, type Currency, type Snapshot, type RequestRow, type RequestWindow } from "./types";
   import {
     REQUEST_LOG_COLUMNS, resolveRequestLogColumns, requestLogPinnedStart, setRequestLogColumn,
-    TOGGLEABLE_REQUEST_LOG_COLUMNS, formatChineseNumber, hitRate, failed, modelName,
+    TOGGLEABLE_REQUEST_LOG_COLUMNS, formatCompact, hitRate, failed, modelName,
     statusText, requestModel, displayModel, providerName, modelRoute, feeLines, priceBand, priceRule, priceIssue, type RequestLogColumnId,
   } from "./requestLog";
 
@@ -23,16 +25,16 @@
   let snapshot = $derived(frozen ?? live);
 
   const pageSize = 50;
-  const info = {
-    failed: "包括错误、中断、重试、限流与超时",
-    retry: "会话中明确记录的重试事件",
-    slow: "请求耗时至少 30 秒，含本地估算",
-    limited: "本地限流事件或 HTTP 429",
-    timeout: "本地超时事件或 HTTP 408、504",
-    unpriced: "已记录用量，暂未匹配到官方价格",
-  };
-  const labels = Object.fromEntries(REQUEST_LOG_COLUMNS.map((column) => [column.id, column.label]));
-  const localDate = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "medium" });
+  const info = $derived({
+    failed: msg("包括错误、中断、重试、限流与超时"),
+    retry: msg("会话中明确记录的重试事件"),
+    slow: msg("请求耗时至少 30 秒，含本地估算"),
+    limited: msg("本地限流事件或 HTTP 429"),
+    timeout: msg("本地超时事件或 HTTP 408、504"),
+    unpriced: msg("已记录用量，暂未匹配到官方价格"),
+  });
+  const labels = $derived(Object.fromEntries(REQUEST_LOG_COLUMNS.map((column) => [column.id, msg(column.label)])));
+  const localDate = $derived(new Intl.DateTimeFormat(intlLocale(), { dateStyle: "medium", timeStyle: "medium" }));
   const sortable = new Set(["time", "total", "input", "output", "cache_read", "cache_write", "hitRate", "cost", "duration_ms", "first_ms", "speed", "status"]);
   let filter = $state("");
   let agent = $state("");
@@ -40,19 +42,27 @@
   let interval = $state<RequestWindow | null>(null);
   const intervalLabel = $derived.by(() => {
     if (!interval) return "";
-    if (interval.label) return interval.label;
+    if (interval.bucket === "period") return msg("看板所选时段");
+    if (interval.bucket) {
+      const date = new Date(interval.since * 1000);
+      const month = interval.bucket.length === 7;
+      const day = date.toLocaleDateString(intlLocale(), month
+        ? { year: "numeric", month: "short" }
+        : { month: "short", day: "numeric" });
+      return interval.bucket.includes("T") ? day + " · " + fmtTime(interval.since).slice(0, 5) : day;
+    }
     const span = interval.until - interval.since;
     const start = fmtTime(interval.since);
-    if (span === 60 && interval.since % 60 === 0) return start.slice(0, 5) + " 计入";
-    if (span >= 60) return start.slice(0, 5) + " 起 " + span / 60 + " 分钟";
-    return start + " 起 " + span + " 秒";
+    if (span === 60 && interval.since % 60 === 0) return msg("{0} 计入", start.slice(0, 5));
+    if (span >= 60) return msg("{0} 起 {1} 分钟", start.slice(0, 5), span / 60);
+    return msg("{0} 起 {1} 秒", start, span);
   });
   let searchInput: HTMLInputElement;
   let anchor = $state<number | null>(null);
   let search = $state("");
-  const issues = [
-    ["failed", "异常"], ["slow", "慢请求"], ["retry", "重试"], ["limited", "限流"], ["timeout", "超时"], ["unpriced", "未计价"],
-  ] as const;
+  const issues = $derived([
+    ["failed", msg("异常")], ["slow", msg("慢请求")], ["retry", msg("重试")], ["limited", msg("限流")], ["timeout", msg("超时")], ["unpriced", msg("未计价")],
+  ] as const);
   $effect(() => {
     const value = filter.trim();
     if (!value) { search = ""; return; }
@@ -84,7 +94,7 @@
   let current = $derived(result?.page ?? 0);
   let last = $derived(Math.max(0, Math.ceil(count / pageSize) - 1));
   let compact = $state(localStorage.getItem("tokenmonitor.density") === "compact");
-  const day = new Intl.DateTimeFormat("zh-CN", { year: "2-digit", month: "2-digit", day: "2-digit" });
+  const day = $derived(new Intl.DateTimeFormat(intlLocale(), { year: "2-digit", month: "2-digit", day: "2-digit" }));
   let today = $derived(new Date(snapshot.now * 1000).setHours(0, 0, 0, 0));
   let todayKey = $derived(new Date(today).toLocaleDateString("sv-SE"));
   let since = $derived(Number(range) ? snapshot.now - Number(range) + 1 : interval?.since ?? 0);
@@ -266,107 +276,107 @@
     const format = (value: number) => fmtTime(value / 1000).slice(0, 5);
     const minutes = Math.floor((end - start) / 60_000);
     if (startDate.toDateString() !== endDate.toDateString()) {
-      return [startDate, endDate].map(d => (d.getMonth() + 1) + "月" + d.getDate() + "日 " + format(d.getTime())).join(" – ");
+      return [startDate, endDate].map(d => d.toLocaleDateString(intlLocale(), { month: "short", day: "numeric" }) + " " + format(d.getTime())).join(" – ");
     }
     if (!minutes) return fmtTime(start / 1000) + " · " + duration(end - start, false);
     const hours = Math.floor(minutes / 60);
-    return format(start) + " – " + format(end) + " · " + (hours ? hours + " 小时 " : "") + (minutes % 60 ? minutes % 60 + " 分" : "");
+    return format(start) + " – " + format(end) + " · " + (hours ? hours + msg(" 小时 ") : "") + (minutes % 60 ? minutes % 60 + msg(" 分") : "");
   }
 
   function duration(ms: number | null, estimated: boolean) {
     if (ms == null) return "—";
-    const value = ms < 1000 ? ms + " ms" : Number((ms / 1000).toFixed(ms >= 10000 ? 0 : 1)) + " 秒";
+    const value = ms < 1000 ? ms + " ms" : Number((ms / 1000).toFixed(ms >= 10000 ? 0 : 1)) + msg(" 秒");
     return (estimated ? "≈" : "") + value;
   }
 
 </script>
 
-<section class={['ledger', { compact }]} aria-label="本地请求明细">
+<section class={['ledger', { compact }]} aria-label={msg("本地请求明细")}>
   <div class="panel readings summary">
     <div>
-      <span>{filtering ? '匹配记录' : '最近记录'}</span>
-      <strong>{fmtInt(count)}<small>条</small></strong>
+      <span>{filtering ? msg("匹配记录") : msg("最近记录")}</span>
+      <strong>{fmtInt(count)}{#if !isEnglish()}<small>{msg("条")}</small>{/if}</strong>
     </div>
-    <div title={fmtInt(totals.total) + ' Token'}>
-      <span>Token 用量</span>
-      <strong>{formatChineseNumber(totals.total, { decimals: 2 })}</strong>
+    <div title={fmtInt(totals.total) + msg(" Token")}>
+      <span>{msg("Token 用量")}</span>
+      <strong>{formatCompact(totals.total, { decimals: 2 })}</strong>
     </div>
-    <div title="仅统计有生成速度的记录，用输出 Token 总数除以对应的生成总时长">
-      <span>平均生成速度</span>
+    <div title={msg("仅统计有生成速度的记录，用输出 Token 总数除以对应的生成总时长")}>
+      <span>{msg("平均生成速度")}</span>
       <strong>{totals.speed?.toFixed(1) ?? '—'}<small>tok/s</small></strong>
     </div>
-    <div title="按有计时的请求总耗时折算，包含缓存读写">
-      <span>消耗率</span>
-      <strong>{totals.burn == null ? '—' : formatChineseNumber(Math.round(totals.burn))}<small>tok/min</small></strong>
+    <div title={msg("按有计时的请求总耗时折算，包含缓存读写")}>
+      <span>{msg("消耗率")}</span>
+      <strong>{totals.burn == null ? '—' : formatCompact(Math.round(totals.burn))}<small>tok/min</small></strong>
     </div>
     <div class="spend">
-      <button popovertarget="model-spend" title={splitProviders ? "查看各模型按供应商区分的费用" : "查看各模型费用"}>
-        <span>预估费用<Icon name="down" size={13} /></span>
+      <button popovertarget="model-spend" title={splitProviders ? msg("查看各模型按供应商区分的费用") : msg("查看各模型费用")}>
+        <span>{msg("预估费用")}<Icon name="down" size={13} /></span>
         <strong>{fmtCost(totals.cost, currency)}</strong>
       </button>
       <div class="menu" id="model-spend" popover="auto">
-        <b>已计价 {totals.priced} / {totals.billable} 条用量记录</b>
-        <small>按模型官方单价估算，不含订阅和渠道优惠。</small>
+        <b>{msg("已计价 {0} / {1} 条用量记录", totals.priced, totals.billable)}</b>
+        <small>{msg("按模型官方单价估算，不含订阅和渠道优惠。")}</small>
         {#if totals.byTier.length}
-          <div class="section-title">计费档位</div>
+          <div class="section-title">{msg("计费档位")}</div>
           {#each totals.byTier as [bandRate, bandCount, bandCost]}
-            <div><span>{priceBand(bandRate)} <small>· {fmtInt(bandCount)} 条</small></span><b>{fmtCost(bandCost, currency)}</b></div>
+            <div><span>{priceBand(bandRate)} <small>· {msg("{0} 条记录", fmtInt(bandCount))}</small></span><b>{fmtCost(bandCost, currency)}</b></div>
           {/each}
-          <div class="section-title">模型费用</div>
+          <div class="section-title">{msg("模型费用")}</div>
         {/if}
         {#each totals.top as [name, cost]}
           <div><span title={name}>{modelName(name)}</span><b>{fmtCost(cost, currency)}</b></div>
-        {:else}当前范围内没有可用价格{/each}
+        {:else}{msg("当前范围内没有可用价格")}{/each}
       </div>
     </div>
   </div>
   <div class="toolbar" class:dated={range === "day"}>
     <label class="search">
       <Icon name="search" size={16} />
-      <input bind:this={searchInput} type="search" aria-label="搜索请求" placeholder="搜索模型、供应商、项目或会话" bind:value={filter} oninput={() => changePage(0)} />
+      <input bind:this={searchInput} type="search" aria-label={msg("搜索请求")} placeholder={msg("搜索模型、供应商、项目或会话")} bind:value={filter} oninput={() => changePage(0)} />
     </label>
-    <select class="agent-filter" aria-label="筛选 Agent" bind:value={agent} onchange={() => { exactSession = ""; model = ""; changePage(0); }}>
-      <option value="">全部 Agent</option>
+    <select class="agent-filter" aria-label={msg("筛选 Agent")} bind:value={agent} onchange={() => { exactSession = ""; model = ""; changePage(0); }}>
+      <option value="">{msg("全部 Agent")}</option>
       {#each agents as id}<option value={id}>{agentName(id)}</option>{/each}
     </select>
-    <select class="model-filter" aria-label="筛选模型" bind:value={model} onchange={() => changePage(0)}>
-      <option value="">全部模型</option>
+    <select class="model-filter" aria-label={msg("筛选模型")} bind:value={model} onchange={() => changePage(0)}>
+      <option value="">{msg("全部模型")}</option>
       {#each models as name}<option value={name}>{modelName(name)}</option>{/each}
     </select>
-    <select class="range-filter" class:bounded={!!interval} aria-label="筛选记录时间范围"
-      title={interval ? localDate.format(interval.since * 1000) + " 至 " + localDate.format((interval.until - 1) * 1000) : undefined} bind:value={range} onchange={(event) => {
+    <select class="range-filter" class:bounded={!!interval} aria-label={msg("筛选记录时间范围")}
+      title={interval ? localDate.format(interval.since * 1000) + msg(" 至 ") + localDate.format((interval.until - 1) * 1000) : undefined} bind:value={range} onchange={(event) => {
       if (event.currentTarget.value !== "interval") interval = null;
       if (event.currentTarget.value === 'day' && !date) date = todayKey
       changePage(0)
     }}>
       {#if interval}<option value="interval">{intervalLabel}</option>{/if}
-      <option value="recent">最近 500 条</option>
-      <option value="all">全部历史</option>
-      <option value="day">指定日期</option>
-      <option value="600">近 10 分钟</option>
-      <option value="3600">近 1 小时</option>
-      <option value="today">今日</option>
+      <option value="recent">{msg("最近 500 条")}</option>
+      <option value="all">{msg("全部历史")}</option>
+      <option value="day">{msg("指定日期")}</option>
+      <option value="600">{msg("近 10 分钟")}</option>
+      <option value="3600">{msg("近 1 小时")}</option>
+      <option value="today">{msg("今日")}</option>
     </select>
     {#if range === 'day'}
-      <input class="date" type="date" max={todayKey} aria-label="选择用量日期" bind:value={date} onchange={() => changePage(0)} />
+      <input class="date" type="date" max={todayKey} aria-label={msg("选择用量日期")} bind:value={date} onchange={() => changePage(0)} />
     {/if}
     <div class="presentation">
       <button class="density" aria-pressed={compact} onclick={() => {
         compact = !compact
         localStorage.setItem('tokenmonitor.density', compact ? 'compact' : 'normal')
-      }}>{compact ? '标准行高' : '紧凑行高'}</button>
-      <button class="picker" popovertarget="log-columns"><Icon name="columns" size={16} />显示列<Icon name="down" size={14} /></button>
+      }}>{compact ? msg("标准行高") : msg("紧凑行高")}</button>
+      <button class="picker" popovertarget="log-columns"><Icon name="columns" size={16} />{msg("显示列")}<Icon name="down" size={14} /></button>
     </div>
     <div class="menu" id="log-columns" popover="auto">
-      <header><b>显示列</b><button class="link" onclick={() => updateColumns({})}>恢复默认</button></header>
+      <header><b>{msg("显示列")}</b><button class="link" onclick={() => updateColumns({})}>{msg("恢复默认")}</button></header>
       {#each TOGGLEABLE_REQUEST_LOG_COLUMNS as column}
         <label class="check"><input type="checkbox" checked={columns.includes(column.id)}
-          onchange={() => updateColumns(setRequestLogColumn(overrides, column.id, !columns.includes(column.id), tableWidth))} />{column.label}</label>
+          onchange={() => updateColumns(setRequestLogColumn(overrides, column.id, !columns.includes(column.id), tableWidth))} />{labels[column.id]}</label>
       {/each}
     </div>
   </div>
-  <div class="diagnostics" role="group" aria-label="按记录状态筛选">
-    <button aria-pressed={!issue} onclick={() => { issue = ""; changePage(0); }}>全部状态</button>
+  <div class="diagnostics" role="group" aria-label={msg("按记录状态筛选")}>
+    <button aria-pressed={!issue} onclick={() => { issue = ""; changePage(0); }}>{msg("全部状态")}</button>
     {#each issues as [key, label]}
       {@const amount = result?.issues[key] ?? 0}
       {#if amount || issue === key || key === "failed" || key === "slow"}
@@ -376,21 +386,21 @@
         </button>
       {/if}
     {/each}
-    {#if filtering}<button class="clear" onclick={resetFilters}><Icon name="close" size={13} />清除筛选</button>{/if}
+    {#if filtering}<button class="clear" onclick={resetFilters}><Icon name="close" size={13} />{msg("清除筛选")}</button>{/if}
   </div>
   {#if exactSession}
     <div class="trace panel" data-agent={agent}>
       <div class="scope">
-        <b>{agentName(agent)} · 会话追溯</b>
+        <b><Mark id={agent} />{agentName(agent)} {msg("· 会话追溯")}</b>
         {#if firstTime && lastTime}
           <span title={firstTime + " – " + lastTime}>{traceRange(totals.first!, totals.last!)}</span>
         {/if}
       </div>
       {#if trace.length}
-        <div class="segments" role="group" aria-label="按顺序排列的请求用量，选择分段定位明细">
+        <div class="segments" role="group" aria-label={msg("按顺序排列的请求用量，选择分段定位明细")}>
           {#each trace as point}
-            {@const description = localDate.format(point.time) + " · " + point.count + " 条 · " + fmtInt(point.tokens) + " Token"
-              + (point.errors ? " · " + point.errors + " 条异常" : "") + (point.slow ? " · " + point.slow + " 条慢请求" : "")}
+            {@const description = localDate.format(point.time) + " · " + msg("{0} 条记录", point.count) + " · " + fmtInt(point.tokens) + msg(" Token")
+              + (point.errors ? " · " + msg("{0} 条异常", point.errors) : "") + (point.slow ? " · " + msg("{0} 条慢请求", point.slow) : "")}
             <button aria-label={description} title={description} aria-pressed={anchor === point.index}
               onclick={() => locate(point.index)} class:bad={point.errors > 0} class:delayed={point.slow > 0 && !point.errors}>
               <i style:height={Math.max(9, 100 * point.tokens / tracePeak) + "%"}></i>
@@ -398,25 +408,25 @@
           {/each}
         </div>
         <div class="scope trace-summary">
-          <span>输出 <b>{formatChineseNumber(totals.output)}</b></span>
-          <span>缓存命中 <b>{hitRate({ input: totals.input - totals.read, cache_read: totals.read, cache_write: 0 })}</b></span>
+          <span>{msg("输出")} <b>{formatCompact(totals.output)}</b></span>
+          <span>{msg("缓存命中")} <b>{hitRate({ input: totals.input - totals.read, cache_read: totals.read, cache_write: 0 })}</b></span>
         </div>
       {/if}
-      <button class="icon leave" aria-label="退出会话追溯" title="退出会话追溯" onclick={resetFilters}><Icon name="close" size={15} /></button>
+      <button class="icon leave" aria-label={msg("退出会话追溯")} title={msg("退出会话追溯")} onclick={resetFilters}><Icon name="close" size={15} /></button>
     </div>
   {/if}
   {#if historyError}
-    <div class="banner" role="alert">历史记录读取失败 · {historyError} <button class="link" onclick={() => retry++}>重试</button></div>
+    <div class="banner" role="alert">{msg("历史记录读取失败 ·")} {localNotice(historyError)} <button class="link" onclick={() => retry++}>{msg("重试")}</button></div>
   {/if}
-  <div class="scroll" aria-busy={pending} bind:this={scroll} bind:clientWidth={tableWidth} role="region" aria-label="请求表格">
-    <table aria-label="本地请求">
+  <div class="scroll" aria-busy={pending} bind:this={scroll} bind:clientWidth={tableWidth} role="region" aria-label={msg("请求表格")}>
+    <table aria-label={msg("本地请求")}>
       <thead><tr>
         {#each columns as id (id)}
           <th scope="col" class={['col-' + id, { pinned: pinned.includes(id) }]}
             aria-sort={sort === id ? (descending ? 'descending' : 'ascending') : undefined}>
             {#if sortable.has(id)}
-              <button onclick={() => changeSort(id)} title={'按' + labels[id] + '排序'}>
-                {id === "time" && useRecordedTime ? "计入时间" : labels[id]}{#if sort === id}<span class="direction">{descending ? '↓' : '↑'}</span>{/if}
+              <button onclick={() => changeSort(id)} title={msg("按{0}排序", labels[id])}>
+                {id === "time" && useRecordedTime ? msg("计入时间") : labels[id]}{#if sort === id}<span class="direction">{descending ? '↓' : '↑'}</span>{/if}
               </button>
             {:else}{labels[id]}{/if}
           </th>
@@ -429,50 +439,50 @@
               <td class={['col-' + id, { pinned: pinned.includes(id) }]}>
                 {#if id === 'time'}
                   {@const displayTime = useRecordedTime && row.recorded_at ? row.recorded_at * 1000 : row.time_ms}
-                  <button class="open" onclick={() => showRequest(row)} title={"请求时间 " + localDate.format(row.time_ms) + (row.recorded_at ? " · 计入时间 " + localDate.format(row.recorded_at * 1000) : "")}>
+                  <button class="open" onclick={() => showRequest(row)} title={msg("请求时间 ") + localDate.format(row.time_ms) + (row.recorded_at ? msg(" · 计入时间 ") + localDate.format(row.recorded_at * 1000) : "")}>
                     {#if !columns.includes('status')}<span class={['result', { failed: failed(row) }]} title={statusText(row)}></span>{/if}
                     {fmtTime(displayTime / 1000)}
                     {#if displayTime < today && (!compact || range !== 'recent')}<small>{day.format(displayTime)}</small>{/if}
                   </button>
                 {:else if id === 'app'}
-                  <div class="agent" title={agentName(row.agent)}><Mark id={row.agent} name={agentName(row.agent)} /><span>{agentName(row.agent)}</span></div>
+                  <div class="agent" title={agentName(row.agent)}><Mark id={row.agent} size={17} /><span>{agentName(row.agent)}</span></div>
                 {:else if id === "model"}
                   {@const name = requestModel(row)}
                   {@const display = displayModel(row)}
                   <button class="model" class:identified={!!row.display_model} class:muted={!name} onclick={() => showRequest(row, true)}
-                    title={[name ? display : "会话未提供模型", row.actual !== display && row.actual, row.usage.messages && priceBand(row.rate), "查看明细"].filter(Boolean).join(" · ")}>{display}</button>
+                    title={[name ? display : msg("会话未提供模型"), row.actual !== display && row.actual, row.usage.messages && priceBand(row.rate), msg("查看明细")].filter(Boolean).join(" · ")}>{display}</button>
                   {#if !compact && row.display_model && row.actual && row.actual !== display && !columns.includes("actual")}
-                    <small class="response-model" title={"实际模型 · " + row.actual}>{row.actual}</small>
+                    <small class="response-model" title={msg("实际模型 · ") + row.actual}>{row.actual}</small>
                   {/if}
                   {#if !compact && aliasHint(row)}
-                    <small title={"同名请求曾返回 " + aliasHint(row) + "，仅供参考"}>参考 · {modelName(aliasHint(row))}</small>
+                    <small title={msg("同名请求曾返回 {0}，仅供参考", aliasHint(row) ?? "")}>{msg("参考 ·")} {modelName(aliasHint(row))}</small>
                   {/if}
                   {#if splitProviders && !columns.includes("provider")}
-                    <small class="inline-provider" title={row.provider ?? "未知供应商"}>{providerName(row.provider) ?? "未知供应商"}</small>
+                    <small class="inline-provider" title={row.provider ?? msg("未知供应商")}>{providerName(row.provider) ?? msg("未知供应商")}</small>
                   {/if}
                 {:else if id === "total"}
-                  <b title={fmtInt(totalTokens(row.usage))}>{row.usage.messages ? formatChineseNumber(totalTokens(row.usage)) : "—"}</b>
+                  <b title={fmtInt(totalTokens(row.usage))}>{row.usage.messages ? formatCompact(totalTokens(row.usage)) : "—"}</b>
                 {:else if id === 'provider'}
-                  <div class="source" title={row.provider ?? '会话未记录供应商'}>
-                    {providerName(row.provider) ?? (splitProviders ? '未知供应商' : '—')}
+                  <div class="source" title={row.provider ?? msg("会话未记录供应商")}>
+                    {providerName(row.provider) ?? (splitProviders ? msg("未知供应商") : '—')}
                   </div>
                   {#if !compact && (row.protocol || row.project)}
                     <div class="badges">
-                      {#if row.protocol}<span class="protocol" title="客户端请求协议">{row.protocol}</span>{/if}
-                      {#if row.project}<span title={'项目 · ' + row.project}>{row.project}</span>{/if}
+                      {#if row.protocol}<span class="protocol" title={msg("客户端请求协议")}>{row.protocol}</span>{/if}
+                      {#if row.project}<span title={msg("项目 · ") + row.project}>{row.project}</span>{/if}
                     </div>
                   {/if}
                 {:else if id === 'requested' || id === 'sent' || id === 'actual'}
-                  <div class={['model', { muted: !row[id] }]} title={row[id] ?? '会话未提供' + labels[id]}>{modelName(row[id])}</div>
+                  <div class={['model', { muted: !row[id] }]} title={row[id] ?? msg("会话未提供{0}", labels[id])}>{modelName(row[id])}</div>
                 {:else if id === 'effort'}{row.effort ?? '—'}
                 {:else if id === 'input' || id === 'output' || id === 'cache_read' || id === 'cache_write'}
-                  <span class={{ muted: !row.usage[id] }} title={fmtInt(row.usage[id])}>{row.usage.messages ? formatChineseNumber(row.usage[id]) : '—'}</span>
+                  <span class={{ muted: !row.usage[id] }} title={fmtInt(row.usage[id])}>{row.usage.messages ? formatCompact(row.usage[id]) : '—'}</span>
                 {:else if id === 'hitRate'}{hitRate(row.usage)}
                 {:else if id === "cost"}
                   {#if row.usage.messages}
                     <button class="fee" class:cost={row.usage.cost != null} onclick={() => showRequest(row, true)}
-                      title={row.usage.cost == null ? priceIssue(row.price_issue) : priceBand(row.rate) + " · " + fmtPreciseCost(row.usage.cost) + " · 查看计费明细"}>
-                      {row.usage.cost == null ? "未计价" : fmtCost(row.usage.cost, currency)}
+                      title={row.usage.cost == null ? priceIssue(row.price_issue) : priceBand(row.rate) + " · " + fmtPreciseCost(row.usage.cost) + msg(" · 查看计费明细")}>
+                      {row.usage.cost == null ? msg("未计价") : fmtCost(row.usage.cost, currency)}
                       {#if !compact && row.rate}<small>{priceBand(row.rate)}</small>{/if}
                     </button>
                   {:else}—{/if}
@@ -481,9 +491,9 @@
                     fast: id === 'duration_ms' && row.duration_ms != null && row.duration_ms < 30000 }}
                     title={row[id] == null ? '' : row[id] + ' ms'}>{duration(row[id], row.estimated)}</span>
                 {:else if id === 'speed'}
-                  <span title={row.first_ms == null || (row.estimated && row.usage.reasoning > 0) ? '含等待时间的平均生成速度' : '按输出 Token 和首字后时长计算'}>{row.speed == null ? '—' : (row.estimated ? '≈' : '') + Math.round(row.speed) + ' tok/s'}</span>
+                  <span title={row.first_ms == null || (row.estimated && row.usage.reasoning > 0) ? msg("含等待时间的平均生成速度") : msg("按输出 Token 和首字后时长计算")}>{row.speed == null ? '—' : (row.estimated ? '≈' : '') + Math.round(row.speed) + ' tok/s'}</span>
                 {:else if id === 'status'}
-                  <span class={['result', { failed: failed(row) }]} title={row.status == null ? '会话状态 · ' + activityLabels[row.activity] : 'HTTP ' + row.status}>
+                  <span class={['result', { failed: failed(row) }]} title={row.status == null ? msg("会话状态 · ") + msg(activityLabels[row.activity]) : 'HTTP ' + row.status}>
                     {statusText(row)}
                   </span>
                 {/if}
@@ -491,94 +501,94 @@
             {/each}
           </tr>
         {:else}
-          <tr><td colspan={columns.length} class="empty">{pending ? '正在读取本地历史…' : historyCount ? '没有符合筛选条件的请求' : '等待本地会话写入用量记录'}
-            {#if filtering && !pending}<button class="link" onclick={resetFilters}>清除筛选</button>{/if}</td></tr>
+          <tr><td colspan={columns.length} class="empty">{pending ? msg("正在读取本地历史…") : historyCount ? msg("没有符合筛选条件的请求") : msg("等待本地会话写入用量记录")}
+            {#if filtering && !pending}<button class="link" onclick={resetFilters}>{msg("清除筛选")}</button>{/if}</td></tr>
         {/each}
       </tbody>
     </table>
   </div>
   <div class="pager">
-    <span class="hint">点击时间查看详情 · ≈ 估算值 · — 数据不足</span>
+    <span class="hint">{msg("点击时间查看详情 · ≈ 估算值 · — 数据不足")}</span>
     <button class="link" aria-pressed={!!frozen} onclick={togglePause}>
-      {frozen ? fmtTime(frozen.now) + " 已暂停 · 恢复实时" : "暂停刷新"}
+      {frozen ? fmtTime(frozen.now) + msg(" 已暂停 · 恢复实时") : msg("暂停刷新")}
     </button>
-    <span>{count ? fmtInt(current * pageSize + 1) : 0}–{fmtInt(current * pageSize + shown.length)} / {fmtInt(count)} 条</span>
-    <button class="step" aria-label="上一页" disabled={current === 0} onclick={() => changePage(current - 1)}><Icon name="left" size={15} /></button>
-    <label class="jump"><input type="number" min="1" max={last + 1} value={current + 1} aria-label="跳至页码"
+    <span>{count ? fmtInt(current * pageSize + 1) : 0}–{fmtInt(current * pageSize + shown.length)} / {msg("{0} 条记录", fmtInt(count))}</span>
+    <button class="step" aria-label={msg("上一页")} disabled={current === 0} onclick={() => changePage(current - 1)}><Icon name="left" size={15} /></button>
+    <label class="jump"><input type="number" min="1" max={last + 1} value={current + 1} aria-label={msg("跳至页码")}
       onchange={({ currentTarget }) => {
         const next = Math.max(0, Math.min(last, Math.floor(Number(currentTarget.value)) - 1))
         currentTarget.value = String(next + 1)
         changePage(next)
       }} /> / {last + 1}</label>
-    <button class="step" aria-label="下一页" disabled={current === last} onclick={() => changePage(current + 1)}><Icon name="right" size={15} /></button>
+    <button class="step" aria-label={msg("下一页")} disabled={current === last} onclick={() => changePage(current + 1)}><Icon name="right" size={15} /></button>
   </div>
 </section>
 
-<dialog bind:this={dialog} class:with-usage={!!selected?.usage.messages} aria-label="请求详情" onclose={() => (selected = null)}>
+<dialog bind:this={dialog} class:with-usage={!!selected?.usage.messages} aria-label={msg("请求详情")} onclose={() => (selected = null)}>
   {#if selected}
     <header>
-      <h2>{selected.turn_summary ? '轮次用量汇总' : '请求详情'}</h2>
+      <h2>{selected.turn_summary ? msg("轮次用量汇总") : msg("请求详情")}</h2>
       {#if selected.session}
-        <button class="follow" onclick={() => filterSession(selected!.session, selected!.agent, selected!.index)}>追溯会话<Icon name="right" size={14} /></button>
+        <button class="follow" onclick={() => filterSession(selected!.session, selected!.agent, selected!.index)}>{msg("追溯会话")}<Icon name="right" size={14} /></button>
       {/if}
-      <button class="icon" aria-label="关闭" onclick={() => dialog.close()}><Icon name="close" /></button>
+      <button class="icon" aria-label={msg("关闭")} onclick={() => dialog.close()}><Icon name="close" /></button>
     </header>
     <div class="identity">
-      <Mark id={selected.agent} name={agentName(selected.agent)} />
+      <Mark id={selected.agent} size="tile" />
       <div><b>{agentName(selected.agent)}</b><div class="muted">{localDate.format(selected.time_ms)}</div></div>
       <span class={['result', { failed: failed(selected) }]}>{statusText(selected)}</span>
     </div>
     <dl>
-      {#if selected.turn_summary}<dt>记录来源</dt><dd>Claude Desktop · 按轮次与模型汇总</dd>{/if}
+      {#if selected.turn_summary}<dt>{msg("记录来源")}</dt><dd>{msg("Claude Desktop · 按轮次与模型汇总")}</dd>{/if}
       {#if selected.recorded_at && Math.floor(selected.time_ms / 1000) !== selected.recorded_at}
-        <dt>计入时间</dt><dd>{localDate.format(selected.recorded_at * 1000)}</dd>
+        <dt>{msg("计入时间")}</dt><dd>{localDate.format(selected.recorded_at * 1000)}</dd>
       {/if}
-      <dt>项目</dt><dd>{selected.project ?? '—'}</dd>
-      <dt>会话</dt><dd><button class="link" title="筛选该会话的请求" onclick={() => filterSession(selected!.session, selected!.agent, selected!.index)}>{selected.session}</button></dd>
-      <dt>供应商</dt><dd>{providerName(selected.provider) ?? '—'}</dd>
-      {#if selected.display_model}<dt>客户端型号</dt><dd>{selected.display_model}</dd>{/if}
-      {#if selected.protocol}<dt>请求协议</dt><dd>{selected.protocol}</dd>{/if}
+      <dt>{msg("项目")}</dt><dd>{selected.project ?? '—'}</dd>
+      <dt>{msg("会话")}</dt><dd><button class="link" title={msg("筛选该会话的请求")} onclick={() => filterSession(selected!.session, selected!.agent, selected!.index)}>{selected.session}</button></dd>
+      <dt>{msg("供应商")}</dt><dd>{providerName(selected.provider) ?? '—'}</dd>
+      {#if selected.display_model}<dt>{msg("客户端型号")}</dt><dd>{selected.display_model}</dd>{/if}
+      {#if selected.protocol}<dt>{msg("请求协议")}</dt><dd>{selected.protocol}</dd>{/if}
       {#each modelRoute(selected) as stage}
-        <dt>{selected.turn_summary && !selected.actual ? "记录模型" : stage.label}</dt><dd>{stage.model}</dd>
+        <dt>{selected.turn_summary && !selected.actual ? msg("记录模型") : stage.label}</dt><dd>{stage.model}</dd>
       {:else}
-        <dt>模型</dt><dd>—</dd>
+        <dt>{msg("模型")}</dt><dd>—</dd>
       {/each}
-      {#if selected.effort}<dt>推理强度</dt><dd>{selected.effort}</dd>{/if}
+      {#if selected.effort}<dt>{msg("推理强度")}</dt><dd>{selected.effort}</dd>{/if}
     </dl>
     {#if selected.usage.messages}
       <dl>
         {#if selected.context}
-          <dt>上下文估计</dt>
-          <dd>{fmtInt(selected.context.used)} / {fmtInt(selected.context.limit)} Token · {(selected.context.used / selected.context.limit * 100).toFixed(1)}%</dd>
+          <dt>{msg("上下文估计")}</dt>
+          <dd>{fmtInt(selected.context.used)} / {fmtInt(selected.context.limit)}{msg(" Token")} · {(selected.context.used / selected.context.limit * 100).toFixed(1)}%</dd>
         {/if}
-        <dt>总 Token</dt><dd>{fmtInt(totalTokens(selected.usage))}</dd>
-        <dt>输入 / 输出</dt><dd>{fmtInt(selected.usage.input)} / {fmtInt(selected.usage.output)}</dd>
-        <dt>其中推理</dt><dd>{fmtInt(selected.usage.reasoning)}</dd>
-        <dt>缓存写入 / 读取</dt><dd>{fmtInt(selected.usage.cache_write)} / {fmtInt(selected.usage.cache_read)}</dd>
-        <dt>缓存命中率</dt><dd>{hitRate(selected.usage)}</dd>
-        <dt>预估费用</dt><dd class="cost">{selected.usage.cost == null ? "未计价" : fmtCost(selected.usage.cost, currency)}</dd>
-        {#if selected.rate}<dt>计费档位</dt><dd>{priceBand(selected.rate)}</dd>{/if}
+        <dt>{msg("总 Token")}</dt><dd>{fmtInt(totalTokens(selected.usage))}</dd>
+        <dt>{msg("输入 / 输出")}</dt><dd>{fmtInt(selected.usage.input)} / {fmtInt(selected.usage.output)}</dd>
+        <dt>{msg("其中推理")}</dt><dd>{fmtInt(selected.usage.reasoning)}</dd>
+        <dt>{msg("缓存写入 / 读取")}</dt><dd>{fmtInt(selected.usage.cache_write)} / {fmtInt(selected.usage.cache_read)}</dd>
+        <dt>{msg("缓存命中率")}</dt><dd>{hitRate(selected.usage)}</dd>
+        <dt>{msg("预估费用")}</dt><dd class="cost">{selected.usage.cost == null ? msg("未计价") : fmtCost(selected.usage.cost, currency)}</dd>
+        {#if selected.rate}<dt>{msg("计费档位")}</dt><dd>{priceBand(selected.rate)}</dd>{/if}
       </dl>
       {#if selected.rate}
         {@const rate = selected.rate}
         {@const symbol = rate.cny ? "¥" : "$"}
         {@const rule = priceRule(rate, selected.usage.input + selected.usage.cache_read + selected.usage.cache_write, !!selected.turn_summary)}
         <details class="pricing" bind:open={showFees}>
-          <summary>计费明细 · {modelName(requestModel(selected))}</summary>
+          <summary>{msg("计费明细 ·")} {modelName(requestModel(selected))}</summary>
           {#if rule}<p class="rate-rule">{rule}</p>{/if}
           <div class="formula">
-            <span>计费项</span><span>Token</span><span>单价 / 百万</span><span>小计</span>
+            <span>{msg("计费项")}</span><span>{msg("Token")}</span><span>{msg("单价 / 百万")}</span><span>{msg("小计")}</span>
             {#each feeLines(selected) as line}
               <span>{line.name}</span><span>{fmtInt(line.count)}</span><span>{symbol}{Number(line.price.toPrecision(9))}</span>
               <span>{fmtPreciseCost(line.count * line.price / 1_000_000, symbol)}</span>
             {/each}
           </div>
-          <div class="sum"><span>{rate.cny ? "折合美元" : "美元合计"}</span><b>{fmtPreciseCost(selected.usage.cost)}</b></div>
+          <div class="sum"><span>{rate.cny ? msg("折合美元") : msg("美元合计")}</span><b>{fmtPreciseCost(selected.usage.cost)}</b></div>
         </details>
       {:else if selected.usage.cost == null}
         <p class="unpriced">
           {#if aliasHint(selected)}
-            这轮仅记录了别名。本机其他同名请求返回过 <b>{modelName(aliasHint(selected))}</b>，无法确认本轮型号，未计入费用。
+            {msg("这轮仅记录了别名。本机其他同名请求返回过")} <b>{modelName(aliasHint(selected))}</b>{msg("，无法确认本轮型号，未计入费用。")}
           {:else}
             {priceIssue(selected.price_issue)}
           {/if}
@@ -589,15 +599,15 @@
       {#if selected.first_ms != null && selected.duration_ms}
         <div class="timing">
           <div class="track"><span style:width={100 * selected.first_ms / selected.duration_ms + '%'}></span></div>
-          <div class="legend"><span>首字等待 {duration(selected.first_ms, selected.estimated)}</span>
-            <span>首字后 {duration(selected.duration_ms - selected.first_ms, selected.estimated)}</span></div>
+          <div class="legend"><span>{msg("首字等待")} {duration(selected.first_ms, selected.estimated)}</span>
+            <span>{msg("首字后")} {duration(selected.duration_ms - selected.first_ms, selected.estimated)}</span></div>
         </div>
       {/if}
       <dl>
-        {#if selected.first_ms == null || !selected.duration_ms}<dt>首字耗时</dt><dd>{duration(selected.first_ms, selected.estimated)}</dd>{/if}
-        <dt>总耗时</dt><dd>{duration(selected.duration_ms, selected.estimated)}</dd>
-        <dt>输出速度</dt><dd>{selected.speed == null ? '—' : (selected.estimated ? '≈' : '') + selected.speed.toFixed(2) + ' tok/s'}</dd>
-        <dt>HTTP 状态</dt><dd>{selected.status ?? '会话未记录'}</dd>
+        {#if selected.first_ms == null || !selected.duration_ms}<dt>{msg("首字耗时")}</dt><dd>{duration(selected.first_ms, selected.estimated)}</dd>{/if}
+        <dt>{msg("总耗时")}</dt><dd>{duration(selected.duration_ms, selected.estimated)}</dd>
+        <dt>{msg("输出速度")}</dt><dd>{selected.speed == null ? '—' : (selected.estimated ? '≈' : '') + selected.speed.toFixed(2) + ' tok/s'}</dd>
+        <dt>{msg("HTTP 状态")}</dt><dd>{selected.status ?? msg("会话未记录")}</dd>
       </dl>
     </div>
   {/if}
@@ -619,7 +629,7 @@
   .follow:hover { background: color-mix(in srgb, var(--accent) 18%, var(--paper)) }
   .trace { gap: 18px; flex-shrink: 0; margin: 0 0 9px; padding: 9px 12px; font-size: 12px }
   .scope { display: grid; gap: 3px; color: var(--secondary); white-space: nowrap }
-  .scope b { font-weight: 600; color: var(--ink) }
+  .scope b { display: flex; align-items: center; gap: 6px; font-weight: 600; color: var(--ink) }
   .trace-summary { font-size: 11px; text-align: right }
   .segments { flex: 1; height: 37px; justify-content: center }
   .segments button { display: flex; align-items: end; justify-content: center; flex: 1; max-width: 32px; height: 100%; padding: 1px; border-radius: 4px; color: var(--agent-color, var(--accent)) }
@@ -720,8 +730,6 @@
   .model, .source, td small { display: block; max-width: clamp(100px, 9vw, 165px); text-overflow: ellipsis; overflow: hidden }
   .agent { gap: 8px }
   .agent span { text-overflow: ellipsis; overflow: hidden }
-  .agent :global(.mark) { width: 18px; height: 18px; border-radius: 5px; font-size: 12px }
-  .agent :global(.mark svg) { width: 18px; height: 18px; border-radius: 5px }
   .col-provider, .col-sent, .col-actual, .col-status { color: var(--secondary) }
   td small { margin-top: 2px; color: var(--muted); font-size: .88em }
   .slow { color: var(--amber) }
@@ -758,6 +766,7 @@
   .identity { padding: 10px 0 }
   .identity .result { margin-left: auto }
   dl { display: grid; grid-template-columns: 112px minmax(0, 1fr); margin: 0; padding: 12px 0; row-gap: 7px; border-top: 1px solid var(--line) }
+  :global(html:lang(en)) .with-usage > dl { grid-template-columns: 116px minmax(0, 1fr) }
   dt { color: var(--secondary) }
   dd { margin: 0; overflow-wrap: anywhere }
   dd .link { max-width: 100%; white-space: normal; text-align: left; overflow-wrap: anywhere }

@@ -1,3 +1,9 @@
+import { desktopEnglish } from "./desktop.en.js";
+import { alertText, localModelLabel, msg } from "./desktop.js";
+import { formatCompact, formatTokens } from "../utils/tokenCount.js";
+import { fmtAgo } from "../monitor/types.js";
+import { modelRoute, priceBand } from "../monitor/requestLog.js";
+import type { RequestRow } from "../monitor/types.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { get } from "svelte/store";
 import { settings, normalizeSettings } from "../stores/settings.js";
@@ -293,5 +299,37 @@ describe("chart shareAria", () => {
     expect(en.shareAria(true, en.nounProject)).toBe("Token share by project");
     expect(zh.shareAria(false, zh.nounModel)).toBe("按模型的费用占比");
     expect(zh.shareAria(true, zh.nounDevice)).toBe("按设备的 Token 占比");
+  });
+});
+
+describe("桌面版双语显示", () => {
+  it("英文保留每个插值参数，包含单数和复数", () => {
+    const slots = (s: string) => s.match(/\{\d+\}/g)?.sort() ?? [];
+    for (const [key, translation] of Object.entries(desktopEnglish)) {
+      for (const text of typeof translation === "string" ? [translation] : translation) {
+        expect(slots(text), key).toEqual(slots(key));
+        expect(text.trim(), key).not.toBe("");
+        expect(text, key).not.toMatch(/\p{Script=Han}/u);
+      }
+    }
+  });
+
+  it("切换语言同步更新单位和计费文案，保留模型与供应商原文", () => {
+    const rate = { tier: "standard", threshold: 200000, service: "fast" } as RequestRow["rate"];
+    const route = { requested: "模型甲", actual: "模型乙" } as RequestRow;
+    expect(formatTokens(1_650_000_000)).toBe("16.5亿");
+    settings.set(normalizeSettings({ language: "en" }));
+    expect(msg("{0} 个活跃会话", 1)).toBe("1 active session");
+    expect(msg("{0} 个活跃会话", 2)).toBe("2 active sessions");
+    expect(formatCompact(999_980)).toBe("1M");
+    expect(formatTokens(1_650_000_000)).toBe("1.65B");
+    expect(fmtAgo(60, 120)).toBe("1m ago");
+    expect(priceBand(rate)).toBe("Short context · Fast");
+    expect(modelRoute(route)[0]).toEqual({ label: "Requested model", model: "模型甲" });
+    expect(localModelLabel("模型甲 · 未知供应商")).toBe("模型甲 · Unknown provider");
+    expect(alertText({ kind: "no_activity" })).toContain("10 minutes");
+    settings.set(normalizeSettings());
+    expect(priceBand(rate)).toBe("短上下文 · 快速");
+    expect(msg("{0} 个活跃会话", 2)).toBe("2 个活跃会话");
   });
 });

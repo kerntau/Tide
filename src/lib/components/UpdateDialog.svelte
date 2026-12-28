@@ -1,18 +1,19 @@
 <script lang="ts">
+  import { msg } from "../i18n/desktop.js";
   import { getVersion } from "@tauri-apps/api/app";
   import { check, type Update } from "@tauri-apps/plugin-updater";
   import icon from "../assets/app-icon.png";
 
   type Phase = "checking" | "current" | "available" | "downloading" | "installing" | "failed" | "installed";
-  const titles: Record<Phase, string> = {
-    checking: "正在检查更新…",
-    current: "已是最新版本",
-    available: "发现新版本",
-    downloading: "正在下载更新",
-    installing: "正在启动安装程序",
-    failed: "更新未完成",
-    installed: "更新已安装",
-  };
+  const titles: Record<Phase, string> = $derived({
+    checking: msg("正在检查更新…"),
+    current: msg("已是最新版本"),
+    available: msg("发现新版本"),
+    downloading: msg("正在下载更新"),
+    installing: msg("正在启动安装程序"),
+    failed: msg("更新未完成"),
+    installed: msg("更新已安装"),
+  });
 
   let dialog: HTMLDialogElement;
   let phase = $state<Phase>("checking");
@@ -51,7 +52,7 @@
     } catch (cause) {
       if (request !== id) return;
       console.warn("检查 Tide 更新失败", cause);
-      error = "无法读取 GitHub 上的版本信息。请检查网络连接后重试。";
+      error = msg("无法读取 GitHub 上的版本信息。请检查网络连接后重试。");
       phase = "failed";
     }
   }
@@ -81,7 +82,7 @@
     } catch (cause) {
       if (request !== id) return;
       console.warn("安装 Tide 更新失败", cause);
-      error = phase === "installing" ? "无法启动安装程序，请重试。" : "下载或签名校验失败，当前版本已保留。";
+      error = phase === "installing" ? msg("无法启动安装程序，请重试。") : msg("下载或签名校验失败，当前版本已保留。");
       phase = "failed";
     } finally {
       if (request === id) update = null;
@@ -107,27 +108,27 @@
   <div id="update-note">
     {#if phase === "available"}
       {#if update?.body}<p class="notes">{update.body}</p>{/if}
-      <p>将校验更新签名，安装完成后自动重启 Tide。</p>
+      <p>{msg("将校验更新签名，安装完成后自动重启 Tide。")}</p>
     {:else if phase === "downloading"}
-      <div class="download"><progress aria-label="下载进度" max="100" value={progress}></progress>
+      <div class="download"><progress aria-label={msg("下载进度")} max="100" value={progress}></progress>
         {#if progress !== undefined}{progress}%{/if}
       </div>
     {:else if phase === "failed"}
       <p role="alert">{error}</p>
     {:else if phase === "checking"}
-      <p>正在读取 GitHub 上的最新版本。</p>
+      <p>{msg("正在读取 GitHub 上的最新版本。")}</p>
     {:else if phase === "installed"}
-      <p>请重新启动 Tide 以使用新版本。</p>
+      <p>{msg("请重新启动 Tide 以使用新版本。")}</p>
     {/if}
   </div>
   <footer>
     <button disabled={phase === "installing"} onclick={cancel}>
-      {phase === "available" ? "稍后" : phase === "checking" || phase === "downloading" ? "取消" : "关闭"}
+      {phase === "available" ? msg("稍后") : phase === "checking" || phase === "downloading" ? msg("取消") : msg("关闭")}
     </button>
     {#if phase === "available"}
-      <button class="primary" onclick={install}>下载并安装</button>
+      <button class="primary" onclick={install}>{msg("下载并安装")}</button>
     {:else if phase === "failed"}
-      <button class="primary" onclick={open}>重新检查</button>
+      <button class="primary" onclick={open}>{msg("重新检查")}</button>
     {/if}
   </footer>
 </dialog>

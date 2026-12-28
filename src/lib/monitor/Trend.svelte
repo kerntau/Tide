@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { msg } from "../i18n/desktop.js";
+  import { isEnglish } from "../i18n/language.js";
+  import Mark from "./Mark.svelte";
   import ChartTooltip from "../components/ChartTooltip.svelte";
   import type { AgentSnapshot, TrendBucket } from "./types";
   import { throughputStacks } from "./agentOverview";
@@ -13,7 +16,7 @@
   const W = $derived(Math.max(320, width));
   let height = $state(220);
   const H = $derived(Math.max(138, height));
-  const left = 94;
+  const left = $derived(isEnglish() ? 110 : 94);
   const right = 20;
   const top = 10;
   const plotW = $derived(W - left - right);
@@ -92,29 +95,29 @@
 
 <section class="panel trend-panel" data-agent={agent}>
   <div class="panel-head">
-    <h2>{agent ? agentName(agent) : "全局"}趋势 <span>近 60 分钟</span></h2>
+    <h2>{#if agent}<Mark id={agent} />{/if}{agent ? msg("{0}趋势", agentName(agent)) : msg("全局趋势")} <span>{msg("近 60 分钟")}</span></h2>
     {#if !empty}
       <div class="legend">
         {#each sources as id (id)}
-          <span class="source" data-agent={id}>{agentName(id)}</span>
+          <span class="source" data-agent={id}><Mark {id} size={14} />{agentName(id)}</span>
         {/each}
-        <span>峰值 <b>{peakTput.toFixed(1)} tok/s</b></span>
-        <span>最多 <b>{peakSessions} 个会话</b></span>
+        <span>{msg("峰值")} <b>{peakTput.toFixed(1)} tok/s</b></span>
+        <span>{msg("最多")} <b>{msg("{0} 个会话", peakSessions)}</b></span>
       </div>
     {/if}
   </div>
   {#if empty}
-    <div class="empty">近 60 分钟暂无会话活动</div>
+    <div class="empty">{msg("近 60 分钟暂无会话活动")}</div>
   {:else}
     <div class="plot" bind:clientWidth={width} bind:clientHeight={height}>
-      <svg viewBox={'0 0 ' + W + ' ' + H} role="img" aria-label="每分钟平均吞吐量与活跃会话">
-        <text class="key" x="0" y={top + plotH / 2 - 4}>吞吐量</text>
+      <svg viewBox={'0 0 ' + W + ' ' + H} role="img" aria-label={msg("每分钟平均吞吐量与活跃会话")}>
+        <text class="key" x="0" y={top + plotH / 2 - 4}>{msg("吞吐量")}</text>
         <text x="0" y={top + plotH / 2 + 11}>tok/s</text>
         {#each grid as g}
           <line x1={left} y1={g.y} x2={W - right} y2={g.y} class="grid" />
           <text x={left - 8} y={g.y + 3} text-anchor="end">{g.output}</text>
         {/each}
-        <text class="key" x="0" y={sessionTop + sessionHeight / 2 + 4}>活跃会话</text>
+        <text class="key" x="0" y={sessionTop + sessionHeight / 2 + 4}>{msg("活跃会话")}</text>
         {#each [sessionTop, sessionBase] as y}
           <line x1={left} y1={y} x2={W - right} y2={y} class="grid" />
           <text x={left - 8} y={y + 3} text-anchor="end">{y === sessionTop ? maxSessions : 0}</text>
@@ -141,7 +144,7 @@
           <text x={t.x} y={H - 8} text-anchor="middle">{t.label}</text>
         {/each}
       </svg>
-      <button class="probe" aria-label={focus ? fmtTime(focus.minute).slice(0, 5) + " · " + focus.throughput.toFixed(1) + " tok/s，查看请求" : "左右键选择分钟，回车查看请求"}
+      <button class="probe" aria-label={focus ? fmtTime(focus.minute).slice(0, 5) + " · " + focus.throughput.toFixed(1) + msg(" tok/s，查看请求") : msg("左右键选择分钟，回车查看请求")}
         style:left={left + "px"} style:right={right + "px"} style:top={top - 4 + "px"} style:bottom={H - sessionBase - 4 + "px"}
         onfocus={() => hover ??= bars.length - 1} onblur={() => hover = null}
         onmousemove={chooseMinute} onmouseleave={() => hover = null}
@@ -153,7 +156,7 @@
         {#if focus}
           <div class="tip">
             {fmtTime(focus.minute).slice(0, 5)}
-            <div>平均吞吐量 <b>{focus.throughput.toFixed(1)} tok/s</b></div>
+            <div>{msg("平均吞吐量")} <b>{focus.throughput.toFixed(1)} tok/s</b></div>
             {#if sources.length > 1}
               {#each focus.parts as part}
                 <div>
@@ -162,8 +165,8 @@
                 </div>
               {/each}
             {/if}
-            <div>活跃会话 <b>{focus.sessions}</b></div>
-            {#if openMinute}<small>点击查看这一分钟的请求</small>{/if}
+            <div>{msg("活跃会话")} <b>{focus.sessions}</b></div>
+            {#if openMinute}<small>{msg("点击查看这一分钟的请求")}</small>{/if}
           </div>
         {/if}
       </ChartTooltip>
@@ -183,6 +186,7 @@
   .plot { position: relative; flex: 1; min-height: 138px; margin: 0 var(--pad) 8px }
   .trend-panel .empty { flex: 1; display: grid; place-items: center; padding: 12px }
   .trend-panel .panel-head { gap: 5px 16px }
+  .panel-head h2 { display: flex; align-items: center; gap: 6px }
   .panel-head h2 span { color: var(--muted); font-size: 12px; margin-left: 6px; font-weight: 400 }
   @media (max-height: 700px) {
     .trend-panel .panel-head { padding-block: 6px }
@@ -191,7 +195,8 @@
   .legend, .tip div { display: flex; align-items: center; gap: 7px }
   .legend { color: var(--secondary); font-size: 12px; flex-wrap: wrap; gap: 4px 16px }
   .source { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap }
-  .source::before { content: ""; width: 9px; height: 9px; border-radius: 2px; background: var(--agent-color, var(--accent)) }
+  .legend .source { border-bottom: 2px solid var(--agent-color, var(--accent)); padding-block: 3px }
+  .tip .source::before { content: ""; width: 9px; height: 9px; border-radius: 2px; background: var(--agent-color, var(--accent)) }
   b { color: var(--ink); font-weight: 550 }
   svg { position: absolute; inset: 0; width: 100%; height: 100% }
   .grid, .guide { stroke: var(--line); stroke-dasharray: 3 4 }

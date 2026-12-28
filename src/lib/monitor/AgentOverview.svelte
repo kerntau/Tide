@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { msg } from "../i18n/desktop.js";
   import AgentCard from "./AgentCard.svelte";
   import { liveAgents } from "./agentOverview";
-  import { formatChineseNumber, hitRate } from "./requestLog";
+  import { formatCompact, hitRate } from "./requestLog";
   import { fmtCost, fmtInt, totalTokens, type AgentSnapshot, type Currency, type RequestWindow, type Snapshot } from "./types";
 
   let { agents, snapshot, currency, openAgent, openSession, openWindow }: {
@@ -37,48 +38,48 @@
   });
 </script>
 
-<section class="panel readings" aria-label="实时指标">
+<section class="panel readings" aria-label={msg("实时指标")}>
   <div>
-    <span>活跃会话</span>
+    <span>{msg("活跃会话")}</span>
     <strong>{active}</strong>
-    <p>{allCards.length} 个 Agent{#if waiting} · {waiting} 个待确认{/if}</p>
+    <p>{msg("{0} 个 Agent", allCards.length)}{#if waiting} · {msg("{0} 个待确认", waiting)}{/if}</p>
   </div>
-  <div title="近 60 秒的输出 Token 总数除以 60，包含推理和等待时间">
-    <span>输出吞吐量</span>
+  <div title={msg("近 60 秒的输出 Token 总数除以 60，包含推理和等待时间")}>
+    <span>{msg("输出吞吐量")}</span>
     <strong>{(usage.output / 60).toFixed(1)}<small>tok/s</small></strong>
-    <p>近 60 秒输出 {fmtInt(usage.output)}</p>
+    <p>{msg("近 60 秒输出")} {fmtInt(usage.output)}</p>
   </div>
-  <div title="缓存读取量除以新输入、缓存读取与缓存写入之和">
-    <span>缓存命中率</span>
+  <div title={msg("缓存读取量除以新输入、缓存读取与缓存写入之和")}>
+    <span>{msg("缓存命中率")}</span>
     <strong class={{ green: usage.cache_read > 0 }}>{hitRate(usage)}</strong>
-    <p>近 60 秒读取 {formatChineseNumber(usage.cache_read)}</p>
+    <p>{msg("近 60 秒读取")} {formatCompact(usage.cache_read)}</p>
   </div>
-  <div title={'近 60 秒共 ' + fmtInt(totalTokens(usage)) + ' Token，包含缓存读写'}>
-    <span>近 60 秒用量</span>
-    <strong>{formatChineseNumber(totalTokens(usage), { decimals: 2 })}<small>Token</small></strong>
-    <p>{fmtInt(usage.messages)} 条记录{#if usage.cost != null} · {fmtCost(usage.cost, currency)}{/if}</p>
+  <div title={msg("近 60 秒共 ") + fmtInt(totalTokens(usage)) + msg(" Token，包含缓存读写")}>
+    <span>{msg("近 60 秒用量")}</span>
+    <strong>{formatCompact(totalTokens(usage), { decimals: 2 })}<small>{msg(" Token")}</small></strong>
+    <p>{msg("{0} 条记录", fmtInt(usage.messages))}{#if usage.cost != null} · {fmtCost(usage.cost, currency)}{/if}</p>
   </div>
-  <div title="当前展示范围的今日用量，费用仅按有价格的模型估算">
-    <span>今日预估费用</span>
+  <div title={msg("当前展示范围的今日用量，费用仅按有价格的模型估算")}>
+    <span>{msg("今日预估费用")}</span>
     <strong>{fmtCost(snapshot.totals.today.cost, currency)}</strong>
-    <p>今日 {formatChineseNumber(totalTokens(snapshot.totals.today))} Token</p>
+    <p>{msg("今日")} {formatCompact(totalTokens(snapshot.totals.today))}{msg(" Token")}</p>
   </div>
 </section>
 
-<section class="board" aria-label="运行中的 Agent">
+<section class="board" aria-label={msg("运行中的 Agent")}>
   {#if cards.length}
     <div class="tools">
       {#if allCards.length > 1}
-        <select aria-label="聚焦运行中的 Agent" value={focused?.agent.id ?? ""} onchange={event => focus = event.currentTarget.value}>
-          <option value="">全部运行中的 Agent</option>
+        <select aria-label={msg("聚焦运行中的 Agent")} value={focused?.agent.id ?? ""} onchange={event => focus = event.currentTarget.value}>
+          <option value="">{msg("全部运行中的 Agent")}</option>
           {#each allCards as item (item.agent.id)}
-            <option value={item.agent.id}>{item.agent.name} · {item.agent.sessions} 个活跃会话</option>
+            <option value={item.agent.id}>{item.agent.name} · {msg("{0} 个活跃会话", item.agent.sessions)}</option>
           {/each}
         </select>
-      {:else}<h2>会话动态</h2>{/if}
-      <div class="seg" role="group" aria-label="趋势时间范围">
+      {:else}<h2>{msg("会话动态")}</h2>{/if}
+      <div class="seg" role="group" aria-label={msg("趋势时间范围")}>
         {#each [1, 5, 15, 60] as value}
-          <button class={{ on: minutes === value }} aria-pressed={minutes === value} onclick={() => minutes = value}>{value} 分钟</button>
+          <button class={{ on: minutes === value }} aria-pressed={minutes === value} onclick={() => minutes = value}>{value} {msg("分钟")}</button>
         {/each}
       </div>
     </div>
@@ -95,8 +96,8 @@
       />
     {:else}
       <div class="empty panel">
-        <b>当前没有运行中的 Agent</b>
-        <p>启动 Agent 或继续本机会话后，实时指标会自动更新。</p>
+        <b>{msg("当前没有运行中的 Agent")}</b>
+        <p>{msg("启动 Agent 或继续本机会话后，实时指标会自动更新。")}</p>
       </div>
     {/each}
   </div>

@@ -17,6 +17,7 @@ pub(crate) struct BallSummary {
     response_model: Option<String>,
     context: Option<super::ContextUsage>,
     sessions: usize,
+    pub(super) active_agents: Vec<&'static str>,
     pub(super) session: Option<String>,
     pub(super) agent: Option<&'static str>,
     pub(super) model: Option<String>,
@@ -57,13 +58,20 @@ impl Monitor {
             .map(|(_, agg)| agg.today.total_tokens())
             .sum();
         let mut sessions = 0;
+        let mut active_agents = Vec::new();
         let current = self
             .sessions
             .values()
             .filter(|s| {
                 s.last_activity > now - ACTIVE_SECS && s.last_activity <= now && visible(s.agent)
             })
-            .inspect(|_| sessions += 1)
+            .inspect(|session| {
+                sessions += 1;
+                let id = session.agent.id();
+                if !active_agents.contains(&id) {
+                    active_agents.push(id);
+                }
+            })
             .max_by_key(|s| {
                 let time = if s.pending.is_some() {
                     s.last_event_ms.max(s.last_activity.saturating_mul(1000))
@@ -77,6 +85,8 @@ impl Monitor {
                     std::cmp::Reverse(s.agent.id()),
                 )
             });
+        // 会话按哈希表顺序访问。并发时固定图标顺序，最新响应仍单独决定面板内容。
+        active_agents.sort_unstable();
         let pending = current.and_then(|s| s.pending);
         let context = current
             .and_then(|s| self.session_context(s))
@@ -128,6 +138,7 @@ impl Monitor {
             response_model: request.and_then(|row| row.actual.clone()),
             context,
             sessions,
+            active_agents,
             session: current
                 .filter(|s| self.requests.has_session(s.agent, &s.id))
                 .map(|s| s.id.clone()),

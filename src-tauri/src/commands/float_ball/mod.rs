@@ -399,7 +399,7 @@ pub async fn create_float_ball(app: tauri::AppHandle) -> Result<(), String> {
     .title(if cfg!(target_os = "windows") {
         ""
     } else {
-        "Tide 悬浮球"
+        "Tide"
     })
     .inner_size(
         if FIXED_WINDOW { EXPANDED_W } else { BALL_SIZE },

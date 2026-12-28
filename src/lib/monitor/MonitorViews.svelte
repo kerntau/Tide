@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Mark from "./Mark.svelte";
+  import { alertText, msg } from "../i18n/desktop.js";
   import "./monitor.css";
   import HistoryModels from "./HistoryModels.svelte";
   import RequestLog from "./RequestLog.svelte";
@@ -86,7 +88,7 @@
   );
   let alerts = $derived(
     agents.flatMap((a) =>
-      a.alerts.map((text) => ({ agent: a.name, text })),
+      a.alerts.map((item) => ({ agent: a.name, id: a.id, text: alertText(item) })),
     ),
   );
   let processes = $derived(agents.flatMap((agent) => agent.process_details));
@@ -113,39 +115,39 @@
   {:else if page === 'live'}
     {#if alerts.length}
       <details class="alerts panel">
-        <summary>查看 {alerts.length} 条运行提示</summary>
+        <summary>{msg("查看 {0} 条运行提示", alerts.length)}</summary>
         <ul>
           {#each alerts as alert}
-            <li><b>{alert.agent}</b> · {alert.text}</li>
+            <li><Mark id={alert.id} size={14} /> <b>{alert.agent}</b> · {alert.text}</li>
           {/each}
         </ul>
       </details>
     {/if}
-    <section class="panel readings overview" aria-label="总览">
+    <section class="panel readings overview" aria-label={msg("总览")}>
       <div>
-        <span>运行中 Agent</span>
+        <span>{msg("运行中 Agent")}</span>
         <strong>{agents.filter((agent) => agent.running).length}<small> / {agents.length}</small></strong>
-        <p>{processes.length} 个进程 · CPU {cpu} · {fmtMemory(memory)}</p>
+        <p>{msg("{0} 个进程", processes.length)} · CPU {cpu} · {fmtMemory(memory)}</p>
       </div>
       <div>
-        <span title="近 60 秒有活动的会话">活跃会话
-          {#if issues}<span class="issues">近 10 分钟 {issues} 条异常</span>{/if}
+        <span title={msg("近 60 秒有活动的会话")}>{msg("活跃会话")}
+          {#if issues}<span class="issues">{msg("近 10 分钟 {0} 条异常", issues)}</span>{/if}
         </span>
         <strong>{snapshot.totals.sessions}</strong>
-        <p>{working} 个处理中 · {waiting} 个待确认</p>
+        <p>{msg("{0} 个处理中", working)} · {msg("{0} 个待确认", waiting)}</p>
       </div>
       <div>
-        <span>输出吞吐量</span>
+        <span>{msg("输出吞吐量")}</span>
         <strong>{snapshot.totals.throughput.toFixed(1)}<small> tok/s</small></strong>
-        <p>近 60 秒平均，含推理</p>
+        <p>{msg("近 60 秒平均，含推理")}</p>
       </div>
       <div>
-        <span>今日 Token</span>
-        <strong title={fmtInt(todayTokens) + " Token"}>
+        <span>{msg("今日 Token")}</span>
+        <strong title={fmtInt(todayTokens) + msg(" Token")}>
           {fmtCompact(todayTokens)}
-          {#if snapshot.totals.today.cost != null}<small>约 {fmtCost(snapshot.totals.today.cost, currency)}</small>{/if}
+          {#if snapshot.totals.today.cost != null}<small>{msg("约")} {fmtCost(snapshot.totals.today.cost, currency)}</small>{/if}
         </strong>
-        <p>输入 {fmtCompact(snapshot.totals.today.input)} · 输出 {fmtCompact(snapshot.totals.today.output)}<span class="cache-read"> · 缓存读 {fmtCompact(snapshot.totals.today.cache_read)}</span></p>
+        <p>{msg("输入")} {fmtCompact(snapshot.totals.today.input)} {msg("· 输出")} {fmtCompact(snapshot.totals.today.output)}<span class="cache-read"> {msg("· 缓存读")} {fmtCompact(snapshot.totals.today.cache_read)}</span></p>
       </div>
     </section>
 

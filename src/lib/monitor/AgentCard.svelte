@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { msg } from "../i18n/desktop.js";
   import Mark from "./Mark.svelte";
   import Icon from "./Icon.svelte";
   import LiveTrends from "./LiveTrends.svelte";
@@ -26,7 +27,7 @@
   let pinned = $derived(recent.find(row => row.id === pinnedId));
   let last = $derived(pinned ?? card.last);
   let request = $derived(last?.last_request);
-  let status = $derived(last ? activityLabels[last.activity] : "空闲");
+  let status = $derived(last ? msg(activityLabels[last.activity]) : msg("空闲"));
   let warning = $derived(last && ["waiting", "limited", "retry", "error", "timeout", "interrupted"].includes(last.activity));
   let idle = $derived(!current.length && !pinned);
   let scope = $derived(pinned ?? agent);
@@ -58,12 +59,12 @@
   let memory = $derived(processes.reduce((sum, process) => sum + process.memory_bytes, 0));
   let start = $derived(Math.min(...processes.map(p => p.started_at).filter(ts => ts > 0)));
   let estimated = $derived(request?.estimated ? "≈" : "");
-  let lastLabel = $derived(request?.turn_summary ? "最近轮次" : "最近请求");
+  let lastLabel = $derived(request?.turn_summary ? msg("最近轮次") : msg("最近请求"));
 </script>
 
-<article class="panel" class:fullWidth data-agent={agent.id} aria-label={agent.name + ' 实时指标'}>
+<article class="panel" class:fullWidth data-agent={agent.id} aria-label={agent.name + msg(" 实时指标")}>
   <header>
-    <Mark id={agent.id} name={agent.name} />
+    <Mark id={agent.id} size="tile" />
     <div class="grow">
       <div class="identity">
         <h3>{agent.name}</h3>
@@ -71,48 +72,48 @@
       </div>
       <p class="subtitle">
         {#if model}{modelName(model)} · {/if}{#if request?.rate}{priceBand(request.rate)} · {/if}
-        {#if last}{lastName} · {fmtAgo(last.last_activity, snapshot.now)}更新{:else}暂无会话活动{/if}
+        {#if last}{lastName} · {msg("{0}更新", fmtAgo(last.last_activity, snapshot.now))}{:else}{msg("暂无会话活动")}{/if}
       </p>
     </div>
     {#if choices.length > 1 || pinned}
-      <select class="focus" aria-label={agent.name + " 固定会话"} value={pinned?.id ?? ""}
-        title={pinned ? "固定展示该会话的请求、缓存和趋势" : "跟随最新会话，趋势统计该 Agent 全部会话"}
+      <select class="focus" aria-label={agent.name + msg(" 固定会话")} value={pinned?.id ?? ""}
+        title={pinned ? msg("固定展示该会话的请求、缓存和趋势") : msg("跟随最新会话，趋势统计该 Agent 全部会话")}
         onchange={event => pinnedId = event.currentTarget.value}>
-        <option value="">跟随最新会话</option>
+        <option value="">{msg("跟随最新会话")}</option>
         {#each choices as row (row.id)}
-          <option value={row.id}>{row.project || modelName(row.model) || "会话"} · {row.id.slice(0, 8)}</option>
+          <option value={row.id}>{row.project || modelName(row.model) || msg("会话")} · {row.id.slice(0, 8)}</option>
         {/each}
       </select>
     {/if}
     {#if idle}
-      <button class="action" aria-expanded={expanded} onclick={() => showIdle = !showIdle}>{expanded ? '收起' : '展开'}<Icon name="down" size={14} /></button>
+      <button class="action" aria-expanded={expanded} onclick={() => showIdle = !showIdle}>{expanded ? msg("收起") : msg("展开")}<Icon name="down" size={14} /></button>
     {/if}
-    <button class="action detail-link" onclick={() => pinned ? openSession(pinned.id, pinned.agent) : openAgent(agent.id)}>{pinned ? "会话请求" : "请求明细"} <Icon name="arrow" size={15} /></button>
+    <button class="action detail-link" onclick={() => pinned ? openSession(pinned.id, pinned.agent) : openAgent(agent.id)}>{pinned ? msg("会话请求") : msg("请求明细")} <Icon name="arrow" size={15} /></button>
   </header>
 
   {#if expanded}
-    <div class="indicators" role="group" aria-label={lastName + " 的" + lastLabel}>
-      <div title={request ? lastLabel + "的估算费用" : "暂无响应记录"}>
-        <span>{lastLabel}费用</span><strong>{request ? fmtCost(request.usage.cost, currency) : "—"}</strong>
+    <div class="indicators" role="group" aria-label={lastName + " · " + lastLabel}>
+      <div title={request ? lastLabel + msg("的估算费用") : msg("暂无响应记录")}>
+        <span>{msg("{0}费用", lastLabel)}</span><strong>{request ? fmtCost(request.usage.cost, currency) : "—"}</strong>
       </div>
-      <div title="最近一次响应的输出速度，≈ 表示来自会话时间估算">
-        <span>生成速度</span><strong class="accent">{#if request?.speed != null}{estimated}{request.speed.toFixed(1)} <small>tok/s</small>{:else}—{/if}</strong>
+      <div title={msg("最近一次响应的输出速度，≈ 表示来自会话时间估算")}>
+        <span>{msg("生成速度")}</span><strong class="accent">{#if request?.speed != null}{estimated}{request.speed.toFixed(1)} <small>tok/s</small>{:else}—{/if}</strong>
       </div>
-      <div><span>首 Token</span><strong>{request?.first_ms != null ? estimated + fmtLatency(request.first_ms) : '—'}</strong></div>
-      <div><span>请求耗时</span><strong class={{ caution: (request?.duration_ms ?? 0) >= 30000 }}>{request?.duration_ms != null ? estimated + fmtLatency(request.duration_ms) : '—'}</strong></div>
-      <div><span>本次输出</span><strong>{#if request}{fmtInt(request.usage.output)} <small>Token</small>{:else}—{/if}</strong></div>
+      <div><span>{msg("首 Token")}</span><strong>{request?.first_ms != null ? estimated + fmtLatency(request.first_ms) : '—'}</strong></div>
+      <div><span>{msg("请求耗时")}</span><strong class={{ caution: (request?.duration_ms ?? 0) >= 30000 }}>{request?.duration_ms != null ? estimated + fmtLatency(request.duration_ms) : '—'}</strong></div>
+      <div><span>{msg("本次输出")}</span><strong>{#if request}{fmtInt(request.usage.output)} <small>{msg(" Token")}</small>{:else}—{/if}</strong></div>
 
     </div>
     <div class="visuals">
       <div class="meters">
         <div class="label">
-          <h4>缓存命中</h4>
-          <div class="seg" role="group" aria-label="缓存统计范围">
+          <h4>{msg("缓存命中")}</h4>
+          <div class="seg" role="group" aria-label={msg("缓存统计范围")}>
             <button class={{ on: cacheWindow === 'last' }} aria-pressed={cacheWindow === 'last'} onclick={() => cacheWindow = 'last'}>{lastLabel}</button>
-            <button class={{ on: cacheWindow === 'minute' }} aria-pressed={cacheWindow === 'minute'} onclick={() => cacheWindow = 'minute'}>近 60 秒</button>
+            <button class={{ on: cacheWindow === 'minute' }} aria-pressed={cacheWindow === 'minute'} onclick={() => cacheWindow = 'minute'}>{msg("近 60 秒")}</button>
           </div>
         </div>
-        <div class="gauge" title="缓存读取量占全部输入的比例，包含缓存写入">
+        <div class="gauge" title={msg("缓存读取量占全部输入的比例，包含缓存写入")}>
           <div class="track">
             <i class="read" style:width={(hit ?? 0) * 100 + '%'}></i>
             <i class="fresh" style:width={input ? (cache!.input / input) * 100 + '%' : '0%'}></i>
@@ -121,20 +122,20 @@
           <b class={{ green: hit != null }}>{cache ? hitRate(cache) : '—'}</b>
         </div>
         <div class="breakdown">
-          <span><i class="read"></i>缓存读取 <b>{cache?.messages ? fmtInt(cache.cache_read) : '—'}</b></span>
-          <span><i class="fresh"></i>新输入 <b>{cache?.messages ? fmtInt(cache.input) : '—'}</b></span>
-          <span><i class="write"></i>缓存写入 <b>{cache?.messages ? fmtInt(cache.cache_write) : '—'}</b></span>
+          <span><i class="read"></i>{msg("缓存读取")} <b>{cache?.messages ? fmtInt(cache.cache_read) : '—'}</b></span>
+          <span><i class="fresh"></i>{msg("新输入")} <b>{cache?.messages ? fmtInt(cache.input) : '—'}</b></span>
+          <span><i class="write"></i>{msg("缓存写入")} <b>{cache?.messages ? fmtInt(cache.cache_write) : '—'}</b></span>
         </div>
         <div class="label context">
-          <h4>{agent.id === "antigravity" && context ? "上下文估计" : "上下文占用"}</h4>
-          <span>{#if context}{fmtInt(context.used)} / {fmtInt(context.limit)} Token{:else}会话未提供窗口用量{/if}</span>
+          <h4>{agent.id === "antigravity" && context ? msg("上下文估计") : msg("上下文占用")}</h4>
+          <span>{#if context}{fmtInt(context.used)} / {fmtInt(context.limit)}{msg(" Token")}{:else}{msg("会话未提供窗口用量")}{/if}</span>
         </div>
         {#if context}
           <div class="gauge">
             <div class="track"><i class={ratio >= .9 ? 'write' : 'fresh'} style:width={Math.min(100, ratio * 100) + '%'}></i></div>
             <b>{fmtPercent(ratio)}</b>
           </div>
-          <p class="remaining">剩余 {fmtInt(Math.max(0, context.limit - context.used))} Token · {last?.project || last?.id.slice(0, 8)}</p>
+          <p class="remaining">{msg("剩余 {0} Token", fmtInt(Math.max(0, context.limit - context.used)))} · {last?.project || last?.id.slice(0, 8)}</p>
         {/if}
       </div>
       <LiveTrends samples={agent.samples}
@@ -143,38 +144,38 @@
   {/if}
 
   <footer>
-    <span>{agent.processes} 个进程</span>
+    <span>{msg("{0} 个进程", agent.processes)}</span>
     {#if processes.length}
-      <span>CPU <b>{cpu}</b></span><span>内存 <b>{fmtMemory(memory)}</b></span>
-      {#if Number.isFinite(start)}<span>已运行 <b>{fmtDuration(snapshot.now - start)}</b></span>{/if}
+      <span>CPU <b>{cpu}</b></span><span>{msg("内存")} <b>{fmtMemory(memory)}</b></span>
+      {#if Number.isFinite(start)}<span>{msg("已运行")} <b>{fmtDuration(snapshot.now - start)}</b></span>{/if}
     {/if}
-    <span>{agent.name} 今日 <b>{fmtCost(agent.today.cost, currency)}</b></span>
+    <span>{agent.name} {msg("今日")} <b>{fmtCost(agent.today.cost, currency)}</b></span>
     {#if sessions.length && expanded}
       <button class="action" aria-expanded={sessionsOpen} onclick={() => showSessions = !sessionsOpen}>
-        {idle ? '近期会话' : '当前会话'} · {sessions.length} <Icon name="down" size={14} />
+        {idle ? msg("近期会话") : msg("活跃会话")} · {sessions.length} <Icon name="down" size={14} />
       </button>
     {/if}
   </footer>
   {#if sessionsOpen && expanded && sessions.length}
     <div class="table-wrap">
       <table>
-        <thead><tr><th>项目 / 会话</th><th>状态</th><th>模型</th><th class="num">吞吐量</th><th class="num">缓存命中</th><th class="num">近 60 秒用量</th><th class="num">今日费用</th><th></th></tr></thead>
+        <thead><tr><th>{msg("项目 / 会话")}</th><th>{msg("状态")}</th><th>{msg("模型")}</th><th class="num">{msg("吞吐量")}</th><th class="num">{msg("缓存命中")}</th><th class="num">{msg("近 60 秒用量")}</th><th class="num">{msg("今日费用")}</th><th></th></tr></thead>
         <tbody>
           {#each sessions as row (row.id)}
             <tr class:focused={pinned === row}>
               <td title={row.id}>
-                <button class="pin" aria-pressed={pinned === row} title={pinned === row ? "恢复跟随最新会话" : "固定查看该会话"}
+                <button class="pin" aria-pressed={pinned === row} title={pinned === row ? msg("恢复跟随最新会话") : msg("固定查看该会话")}
                   onclick={() => pinnedId = row === pinned ? "" : row.id}>
                   <b>{row.project || row.id.slice(0, 8)}</b>{#if row.project}<small>{row.id.slice(0, 8)}</small>{/if}
                 </button>
               </td>
-              <td>{activityLabels[row.activity]}</td>
+              <td>{msg(activityLabels[row.activity])}</td>
               <td title={row.last_request?.actual ?? row.model ?? ""}>{row.last_request ? displayModel(row.last_request) : modelName(row.model)}</td>
               <td class="num">{row.throughput.toFixed(1)} tok/s</td>
-              <td class="num" title={'近 60 秒读取 ' + fmtInt(row.minute.cache_read) + ' · 写入 ' + fmtInt(row.minute.cache_write)}>{hitRate(row.minute)}</td>
+              <td class="num" title={msg("近 60 秒读取 ") + fmtInt(row.minute.cache_read) + msg(" · 写入 ") + fmtInt(row.minute.cache_write)}>{hitRate(row.minute)}</td>
               <td class="num">{fmtInt(totalTokens(row.minute))}</td>
               <td class="num">{fmtCost(row.today.cost, currency)}</td>
-              <td class="num">{#if row.has_requests ?? row.last_request}<button class="session-link" aria-label={"查看请求 · " + (row.project || agent.name) + " · " + row.id.slice(0, 8)} onclick={() => openSession(row.id, row.agent)}>查看请求</button>{/if}</td>
+              <td class="num">{#if row.has_requests ?? row.last_request}<button class="session-link" aria-label={msg("查看请求 · ") + (row.project || agent.name) + " · " + row.id.slice(0, 8)} onclick={() => openSession(row.id, row.agent)}>{msg("查看请求")}</button>{/if}</td>
             </tr>
           {/each}
         </tbody>
@@ -189,8 +190,6 @@
   header, footer, .identity, .action, .label, .gauge, .track, .breakdown, .breakdown span { display: flex; align-items: center }
   header { gap: 9px; padding: 9px var(--pad); position: relative }
   h3, h4 { margin: 0; font-weight: 620 }
-  header :global(.mark) { width: 28px; height: 28px }
-  header :global(.mark svg) { width: 24px; height: 24px }
   h3 { font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis }
   h4 { font-size: 13px }
   .identity { gap: 8px; white-space: nowrap }

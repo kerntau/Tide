@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { msg } from "../../i18n/desktop.js";
+  import { intlLocale, isEnglish } from "../../i18n/language.js";
   import { invoke } from "@tauri-apps/api/core";
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
   import { currentMonitor } from "@tauri-apps/api/window";
@@ -8,7 +10,7 @@
   import tideIcon from "../../assets/app-icon.png";
   import Mark from "../../monitor/Mark.svelte";
   import { agentName, fmtTime, fmtCost, type RequestRow, type Currency } from "../../monitor/types.js";
-  import { formatChineseNumber, modelName, providerName, priceBand, priceRule, priceIssue } from "../../monitor/requestLog.js";
+  import { formatCompact, modelName, providerName, priceBand, priceRule, priceIssue } from "../../monitor/requestLog.js";
   import type { FloatBallExpandDirection } from "../../types/index.js";
   import {
     detectScreenToPhysicalScale,
@@ -31,6 +33,7 @@
   type BallSummary = {
     today_tokens: number;
     recent_tokens: number;
+    active_agents: string[];
     agent: string | null;
     session: string | null;
     model: string | null;
@@ -99,67 +102,80 @@
   const today = $derived.by(() => {
     if (!summary) return "—";
     const tokens = summary.today_tokens;
-    const amount = formatChineseNumber(tokens, { decimals: 2 });
+    const amount = formatCompact(tokens, { decimals: 2 });
     if (amount.length <= 6) return amount;
-    return formatChineseNumber(tokens, { decimals: amount.length <= 7 ? 1 : 0 });
+    return formatCompact(tokens, { decimals: amount.length <= 7 ? 1 : 0 });
   });
   // 反重力在响应结束时一次写入用量，等待期间不能把上轮的生成速度当作实时吞吐。
   const usePrevious = $derived(summary?.agent === "antigravity" && summary.throughput === 0);
   const speedValue = $derived(usePrevious ? summary?.last_speed
     : summary?.sessions || summary?.throughput ? summary.throughput : null);
-  const speedLabel = $derived(usePrevious && speedValue != null ? "上次速度" : "输出速度");
+  const speedLabel = $derived(usePrevious && speedValue != null ? msg("上次速度") : msg("输出速度"));
   const speed = $derived(speedValue == null ? "—"
-    : speedValue >= 1000 ? formatChineseNumber(Math.round(speedValue)) : speedValue.toFixed(1));
+    : speedValue >= 1000 ? formatCompact(Math.round(speedValue)) : speedValue.toFixed(1));
   const generation = $derived.by(() => {
     if (summary?.generating_since == null) return "";
     const elapsed = Math.max(0, summary.sampled_at - summary.generating_since);
-    const time = elapsed < 60 ? elapsed + "s" : Math.floor(elapsed / 60) + "分" + elapsed % 60 + "秒";
-    return (summary.streaming ? "生成中 " : "等待中 ") + time;
+    const time = elapsed < 60 ? elapsed + "s" : Math.floor(elapsed / 60) + msg("分") + elapsed % 60 + msg("秒");
+    return (summary.streaming ? msg("生成中 ") : msg("等待中 ")) + time;
   });
+  const activeAgents = $derived(summary?.active_agents ?? []);
   const source = $derived(summary?.agent ? agentName(summary.agent) : "");
   // 反重力可能同时给出展示名、响应型号和请求名。仅在展开面板显示最具体的可读名称。
   const model = $derived(summary?.display_model || modelName(summary?.response_model || summary?.model || null));
+  // 仅在来源或型号变化时测量。空间不足时由图标指示来源，完整名称仍可悬停查看。
+  function fitIdentity(node: HTMLSpanElement, _label: string) {
+    function fit() {
+      node.removeAttribute("data-model-only");
+      const name = node.querySelector(".model");
+      if (name && name.scrollWidth > name.clientWidth) node.setAttribute("data-model-only", "");
+    }
+    fit();
+    return { update: fit };
+  }
+
   const showInput = $derived(summary?.context_rate == null && summary?.last_input != null);
-  const thirdLabel = $derived(showInput ? "最近输入" : "上下文");
+  const thirdLabel = $derived(showInput ? msg("最近输入") : msg("上下文"));
   const thirdValue = $derived(showInput && summary?.last_input != null
-    ? formatChineseNumber(summary.last_input)
+    ? formatCompact(summary.last_input)
     : percent(summary?.context_rate));
   const delta = $derived.by(() => {
     if (!summary?.recent_tokens) return "";
-    const value = formatChineseNumber(summary.recent_tokens);
-    return value.length <= 4 ? value : formatChineseNumber(summary.recent_tokens, { decimals: 0 });
+    const value = formatCompact(summary.recent_tokens);
+    return value.length <= 4 ? value : formatCompact(summary.recent_tokens, { decimals: 0 });
   });
   const description = $derived(summary
-    ? "今日 " + summary.today_tokens.toLocaleString("zh-CN") + " Token · 近 5 秒新增 " + summary.recent_tokens.toLocaleString("zh-CN")
-    : sampleFailed ? "采样失败，正在重试" : "正在读取本地用量");
-  const sessionAction = $derived(summary?.session ? "查看本次会话的请求" : "查看 Agent 速览");
+    ? (activeAgents.length ? msg("活跃 Agent · ") + activeAgents.map(agentName).join(isEnglish() ? ", " : "、") + "\n" : "")
+      + msg("今日合计 ") + summary.today_tokens.toLocaleString(intlLocale()) + msg(" Token · 近 5 秒新增 ") + summary.recent_tokens.toLocaleString(intlLocale())
+    : sampleFailed ? msg("采样失败，正在重试") : msg("正在读取本地用量"));
+  const sessionAction = $derived(summary?.session ? msg("查看本次会话的请求") : msg("查看 Agent 速览"));
   const sessionHint = $derived(summary
     ? [
-        source && summary.last_activity ? source + " · 最近活动 " + fmtTime(summary.last_activity) : "暂无活跃会话",
+        source && summary.last_activity ? source + msg(" · 最近活动 ") + fmtTime(summary.last_activity) : msg("暂无活跃会话"),
         [...new Set([
           summary.display_model || (summary.model && modelName(summary.model)),
           summary.response_model, providerName(summary.provider),
         ].filter(Boolean))].join(" · "),
         generation,
-        summary.context && (summary.agent === "antigravity" ? "上次请求的上下文估计 " : "上下文 ")
-          + summary.context.used.toLocaleString("zh-CN") + " / " + summary.context.limit.toLocaleString("zh-CN") + " Token",
+        summary.context && (summary.agent === "antigravity" ? msg("上次请求的上下文估计 ") : msg("上下文 "))
+          + summary.context.used.toLocaleString(intlLocale()) + " / " + summary.context.limit.toLocaleString(intlLocale()) + msg(" Token"),
         summary.last_input != null && [
-          summary.turn_summary ? "最近轮次" : "最近请求", priceBand(summary.rate),
-          summary.last_cost != null && "约 " + fmtCost(summary.last_cost, currency),
+          summary.turn_summary ? msg("最近轮次") : msg("最近请求"), priceBand(summary.rate),
+          summary.last_cost != null && msg("约 ") + fmtCost(summary.last_cost, currency),
         ].filter(Boolean).join(" · "),
         summary.price_issue && priceIssue(summary.price_issue),
         summary.rate?.threshold && priceRule(summary.rate, summary.last_input ?? 0, summary.turn_summary),
-        summary.cache_hit_rate != null && "最近请求缓存命中 " + percent(summary.cache_hit_rate),
-        showInput && "未报告上下文上限，最近输入含缓存。",
+        summary.cache_hit_rate != null && msg("最近请求缓存命中 ") + percent(summary.cache_hit_rate),
+        showInput && msg("未报告上下文上限，最近输入含缓存。"),
         sessionAction,
       ].filter(Boolean).join("\n")
     : description);
   const speedHint = $derived([
     usePrevious
-      ? speedValue != null ? "当前会话上次已完成请求的输出速度" : "等待 Antigravity 写入耗时与输出量"
-      : "所选 Agent 近 5 秒平均输出 · 折线为近 20 秒趋势",
-    summary && summary.sessions + " 个活跃会话 · 采样 " + fmtTime(summary.sampled_at),
-    "查看运行总览",
+      ? speedValue != null ? msg("当前会话上次已完成请求的输出速度") : msg("等待 Antigravity 写入耗时与输出量")
+      : msg("所选 Agent 近 5 秒平均输出 · 折线为近 20 秒趋势"),
+    summary && msg("{0} 个活跃会话", summary.sessions) + " · " + msg("采样时间") + " " + fmtTime(summary.sampled_at),
+    msg("查看运行总览"),
   ].filter(Boolean).join("\n"));
 
   let capsule: HTMLDivElement;
@@ -483,13 +499,13 @@
   if (event.key === "Escape" && expanded) void setExpanded(false, "escape");
 }} />
 
-<div class="shell" class:dragging class:failed={sampleFailed} data-direction={expandDirection} style:--size={`${BALL_SIZE_CSS_PX}px`}>
+<div class="shell" role="region" aria-label={msg("Tide 悬浮球")} class:dragging class:failed={sampleFailed} data-direction={expandDirection} style:--size={`${BALL_SIZE_CSS_PX}px`}>
   <button
     class="ball-handle"
     class:inPanel={expanded && !closing}
     type="button"
-    title={`${description}。单击${expanded ? "收起" : "展开"}，拖动可移位`}
-    aria-label={`${description}，${expanded ? "收起" : "展开"}悬浮球`}
+    title={description + "\n" + (expanded ? msg("单击收起，拖动可移位") : msg("单击展开，拖动可移位"))}
+    aria-label={description + " · " + (expanded ? msg("收起悬浮球") : msg("展开悬浮球"))}
     aria-expanded={expanded}
     onpointerdown={onPointerDown}
     onpointermove={onPointerMove}
@@ -500,10 +516,21 @@
       if (event.detail === 0) void setExpanded(!expanded, "keyboard");
     }}
   >
-    <img class="tide-mark" src={tideIcon} alt="" draggable="false" />
+    <span class="face-logo" aria-hidden="true" class:showSource={activeAgents.length > 0 && (!expanded || closing)}>
+      <img class="tide-mark" src={tideIcon} alt="" draggable="false" />
+      <span class="agent-marks">
+        {#if activeAgents.length > 3}
+          <Mark id={summary?.agent || activeAgents[0]} size={15} /><span>+{activeAgents.length - 1}</span>
+        {:else}
+          {#each activeAgents as id (id)}
+            <Mark {id} size={activeAgents.length === 1 ? 16 : activeAgents.length === 2 ? 14 : 12} />
+          {/each}
+        {/if}
+      </span>
+    </span>
     <strong class:compact={today.length >= 5} class:long={today.length >= 6}>{today}</strong>
     <span class="ball-unit" class:delta={!!delta}>
-      {sampleFailed ? "重试中" : delta ? "+" + delta : "今日用量"}
+      {sampleFailed ? msg("重试中") : delta ? "+" + delta : msg("今日用量")}
     </span>
   </button>
   <div class="glass-clip">
@@ -516,21 +543,21 @@
               onpointerdown={() => pressedTarget = sessionTarget}
               onpointercancel={() => pressedTarget = undefined}
               onclick={(event) => openDashboard(event.detail && pressedTarget ? pressedTarget : sessionTarget)}
-              aria-label={[source, model, generation, "缓存命中 " + percent(summary?.cache_hit_rate),
-                thirdLabel + " " + thirdValue, sessionAction].filter(Boolean).join("，")}
+              aria-label={[source, model, generation, msg("缓存命中 ") + percent(summary?.cache_hit_rate),
+                thirdLabel + " " + thirdValue, sessionAction].filter(Boolean).join(" · ")}
               title={sessionHint}>
-              <span class="identity">
+              <span class="identity" use:fitIdentity={source + " · " + model}>
                 {#if summary?.agent}
-                  <Mark id={summary.agent} name={source} />
+                  <Mark id={summary.agent} />
                   <span class="agent">{source}</span>
                   {#if model !== "—"}<span class="model">{model}</span>{/if}
                 {:else}
                   <Icon name="agents" size={15} />
-                  {sampleFailed ? "读取失败，正在重试" : summary ? "暂无活跃会话" : "正在读取用量"}
+                  {sampleFailed ? msg("读取失败，正在重试") : summary ? msg("暂无活跃会话") : msg("正在读取用量")}
                 {/if}
               </span>
               <span class="metric">
-                <span>缓存</span><b>{percent(summary?.cache_hit_rate)}</b>
+                <span>{msg("缓存")}</span><b>{percent(summary?.cache_hit_rate)}</b>
                 {#if summary?.cache_hit_rate != null}
                   <span class="track" aria-hidden="true"><i style:transform={"scaleX(" + Math.min(1, summary.cache_hit_rate) + ")"}></i></span>
                 {/if}
@@ -544,7 +571,7 @@
             </button>
             <button type="button" class="speed" onclick={() => openDashboard({ view: "live" })}
               title={speedHint}
-              aria-label={speedLabel + " " + (speedValue != null ? speed + " Token 每秒" : "暂无数据") + "，查看运行总览"}>
+              aria-label={speedLabel + " " + (speedValue != null ? speed + msg(" Token 每秒") : msg("暂无数据")) + msg("，查看运行总览")}>
               <span class="label"><Icon name="activity" size={12} />{speedLabel}</span>
               <strong>{speed}{#if speedValue != null}<small>tok/s</small>{/if}</strong>
               {#if generation}
@@ -609,14 +636,14 @@
   :global(html[data-theme="light"]) { color-scheme: light; }
 
   .shell {
-    --text: light-dark(#1b2738, #f3f6fb);
-    --muted: light-dark(#536477, #bdc9d6);
-    --edge: light-dark(#252c352a, #f4f6f832);
-    --subtle: light-dark(#28323d20, #f1f4f725);
-    --hover: light-dark(#fff, #303337);
-    --signal: light-dark(#507398, #9fc2ea);
+    --text: light-dark(#242425, #f6f6f4);
+    --muted: light-dark(#626264, #c0c0c1);
+    --edge: light-dark(#2b2a281f, #faf9f62b);
+    --subtle: light-dark(#3938341c, #f8f8f721);
+    --hover: light-dark(#fff, #343435);
+    --signal: light-dark(#525255, #d1d1d1);
     --error: light-dark(#ad322c, #ffb0a7);
-    --background: light-dark(#f8fafd, #1c222c);
+    --background: light-dark(#fafaf9, #222223);
     --ease: cubic-bezier(.2, .76, .22, 1);
     /* 让网页自己绘制抗锯齿边缘，避开系统命中区域的硬裁切。 */
     --rim: 2px;
@@ -639,23 +666,19 @@
     user-select: none;
   }
   :global(html[data-glass]) .shell {
-    --background: light-dark(rgb(238 243 249 / 78%), rgb(24 31 41 / 80%));
-    --edge: light-dark(#ffffffae, #dfedff36);
-    --subtle: light-dark(#344e701b, #d5e5fb26);
-    --hover: light-dark(#ffffff87, #e3f1ff10);
-    --signal: light-dark(#4d739a, #a3c5eb);
+    --background: light-dark(rgb(247 247 245 / 83%), rgb(31 31 32 / 83%));
+    --edge: light-dark(#ffffffba, #ffffff35);
+    --hover: light-dark(#ffffff80, #ffffff0f);
   }
   :global(html[data-glass="mist"]) .shell {
-    --background: light-dark(rgb(240 244 249 / 94%), rgb(26 32 42 / 94%));
+    --background: light-dark(rgb(246 246 245 / 95%), rgb(31 31 32 / 95%));
   }
   :global(html[data-glass]) .capsule {
-    background-image:
-      radial-gradient(ellipse at 45% 0%, light-dark(#fff9, #dbeaff0b), transparent 78%),
-      linear-gradient(174deg, light-dark(#ffffff86, #e3eeff09), transparent 75%);
+    background-image: linear-gradient(175deg, light-dark(#ffffffa6, #ffffff0e), transparent 76%);
   }
   :global(html[data-glass]) .shell:not(.dragging) .capsule {
     box-shadow: inset 0 0 0 .75px var(--edge), inset 0 1px 1px light-dark(#fffd, #ffffff0b),
-      inset 0 -3px 10px light-dark(#44658b08, #101c2b1c);
+      inset 0 -3px 10px light-dark(#322f2606, #0002);
   }
   .shell[data-direction="left"] {
     --travel: calc(100% - var(--face));
@@ -679,7 +702,7 @@
     padding-left: var(--face);
     transform: translateX(var(--travel));
     background: var(--background);
-    box-shadow: inset 0 0 0 1px var(--edge), inset 0 -3px 12px #272b330a;
+    box-shadow: inset 0 0 0 1px var(--edge), inset 0 -3px 12px #25242008;
     overflow: hidden;
   }
 
@@ -687,7 +710,7 @@
   .reveal {
     height: 100%;
     overflow: hidden;
-    mask-image: linear-gradient(to var(--fade-to), transparent, #000 28px);
+    mask-image: linear-gradient(to var(--fade-to), transparent, #000 16px);
   }
   /* 动画结束后释放面板的蒙版和合成层，保留收起时圆面的命中区域。 */
   .capsule:not(.expanded) .reveal { visibility: hidden; mask-image: none; }
@@ -741,6 +764,25 @@
   }
 
   /* 标志独立居中，增量位数变化时不挤动标志和今日总量。 */
+  .face-logo {
+    display: grid;
+    place-items: center;
+    grid-template: 16px / 42px;
+    pointer-events: none;
+  }
+  .face-logo > * {
+    grid-area: 1 / 1;
+    transition: opacity 115ms var(--ease);
+  }
+  .agent-marks {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .face-logo:not(.showSource) .agent-marks, .showSource .tide-mark { opacity: 0; }
   .tide-mark {
     display: block;
     width: 16px;
@@ -771,7 +813,7 @@
     inset: calc(var(--rim) + 1px);
     border-radius: inherit;
     background: var(--hover);
-    box-shadow: inset 0 0 0 .75px var(--subtle), 0 1px 3px #1427400a;
+    box-shadow: inset 0 0 0 .75px var(--subtle), 0 1px 3px #1c1b180d;
     transition: transform var(--fold), background-color 120ms ease;
     z-index: -1;
   }
@@ -844,7 +886,6 @@
     font-size: 11px;
     height: 18px;
   }
-  .identity :global(.mark) { zoom: .52; }
   .agent, .model { overflow: hidden; text-overflow: ellipsis; }
   .agent { flex: 0 0 auto; max-width: 48%; }
   .model {
@@ -854,6 +895,12 @@
     border-left: 1px solid var(--subtle);
     font-weight: 600;
     line-height: 13px;
+  }
+  .identity:global([data-model-only]) .agent { display: none; }
+  .identity:global([data-model-only]) .model { border: 0; padding: 0; }
+  .session:lang(en) {
+    grid-template-columns: minmax(0, .91fr) minmax(0, 1.09fr);
+    column-gap: 10px;
   }
   .metric {
     position: relative;
@@ -872,7 +919,7 @@
     white-space: nowrap;
   }
   .label { gap: 4px; }
-  .label :global(svg) { color: var(--signal); }
+  .label :global(svg) { color: var(--muted); }
   .speed strong {
     display: flex;
     align-items: baseline;
@@ -884,7 +931,7 @@
   .track {
     position: absolute;
     inset: auto 0 0;
-    height: 2.5px;
+    height: 2px;
     color: var(--signal);
     border-radius: 3px;
     background: var(--subtle);
@@ -893,7 +940,7 @@
   .track i {
     display: block;
     height: 100%;
-    background: linear-gradient(90deg, color-mix(in srgb, currentColor 69%, var(--background)), currentColor);
+    background: color-mix(in srgb, currentColor 83%, transparent);
     border-radius: inherit;
     transform-origin: left;
     transition: transform 190ms var(--ease);

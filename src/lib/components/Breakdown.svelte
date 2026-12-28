@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { localModelLabel, msg } from "../i18n/desktop.js";
+  import { intlLocale } from "../i18n/language.js";
   import { tr } from "../i18n/index.js";
   import Mark from "../monitor/Mark.svelte";
   import { agentName, fmtInt, fmtCost } from "../monitor/types";
@@ -76,9 +78,9 @@
     }
   });
 
-  const sessionTime = new Intl.DateTimeFormat("zh-CN", {
+  const sessionTime = $derived(new Intl.DateTimeFormat(intlLocale(), {
     month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false,
-  });
+  }));
 
   function sessionInfo(session: SessionUsage) {
     const { agent, id } = sessionTarget(session.key);
@@ -263,7 +265,7 @@
     <section class="projects">
       <div class="bd-sep">
         {$tr.breakdown.projects}<span>{projects.length}</span>
-        <span class="column-title">{byTokens ? "Token" : "费用"} / 占比</span>
+        <span class="column-title">{byTokens ? msg("Token") : msg("费用")} {msg("/ 占比")}</span>
       </div>
       {#each visibleProjects as project (projectKey(project))}
         {@const open = openProject === projectKey(project)}
@@ -279,14 +281,14 @@
           onfocus={() => { if (value > 0) highlightedKey = series; }}
           onblur={() => { highlightedKey = ""; }}
           onclick={() => toggleProject(project)}
-          title={series === "project:other" ? project.path + " · 图中归入其他项目" : project.path ?? $tr.breakdown.noWorkingDirectory}
+          title={series === "project:other" ? project.path + msg(" · 图中归入其他项目") : project.path ?? $tr.breakdown.noWorkingDirectory}
         >
           <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg>
           {#if $chartSegmentMode === "project"}
             <span class="model-bar" style:background={project.path ? deviceColor(series) : "#9a9a9a"}></span>
           {/if}
-          <span class="agent-name proj-name">{project.path ? project.name : $tr.breakdown.noProject} <span class="agent-meta">{project.session_count} 个会话</span></span>
-          <span class="agent-cost">{byTokens ? formatTokens(project.tokens) : !project.cost && project.tokens ? "未计价" : formatCost(project.cost)}</span>
+          <span class="agent-name proj-name">{project.path ? project.name : $tr.breakdown.noProject} <span class="agent-meta">{msg("{0} 个会话", project.session_count)}</span></span>
+          <span class="agent-cost">{byTokens ? formatTokens(project.tokens) : !project.cost && project.tokens ? msg("未计价") : formatCost(project.cost)}</span>
           <span class="agent-pct">{shareLabel(sharePercent(value, projectsTotal))}</span>
         </button>
         {#if open}
@@ -297,11 +299,11 @@
                 <button class="session-row"
                   disabled={!session.agent || !session.id || !openSession}
                   title={session.label + " · " + session.id}
-                  aria-label={"查看会话请求 " + session.label + "，" + session.id}
+                  aria-label={msg("查看会话请求 ") + session.label + " · " + session.id}
                   onclick={() => openSession?.(session.id, session.agent)}>
                   <span class="session-name">{session.label}</span>
                   <span>{$tr.breakdown.sessionTokens(formatTokens(s.tokens))}</span>
-                  <span>{!s.cost && s.tokens ? "未计价" : formatCost(s.cost)}</span>
+                  <span>{!s.cost && s.tokens ? msg("未计价") : formatCost(s.cost)}</span>
                   {#if s.subagent_cost > 0 && s.cost > 0}
                     <small>{$tr.breakdown.subagentShare(((s.subagent_cost / s.cost) * 100).toFixed(0))}</small>
                   {/if}
@@ -309,7 +311,7 @@
               {/each}
               {#if openSessions.length > sessionLimit}
                 <button class="sub-more" onclick={() => sessionLimit += sessionPageSize}>
-                  查看更多会话 · 剩余 {openSessions.length - sessionLimit} 个
+                  {msg("查看更多会话 · 剩余 {0} 个", openSessions.length - sessionLimit)}
                 </button>
               {/if}
             </div>
@@ -323,33 +325,33 @@
   {#if rows.length > 0}
     <section class="models">
       <div class="bd-sep">
-        <div class="column-name">{byAgent ? "Agent" : rows.some((row) => row.provider) ? "模型 / 供应商" : $tr.breakdown.models}<span>{rows.length}</span></div>
-        <span class="column-title">费用</span>
-        <span class="model-tokens">Token</span>
-        <span class="model-ratio">{byTokens ? "用量占比" : "费用占比"}</span>
+        <div class="column-name">{byAgent ? msg("来源") : rows.some((row) => row.provider) ? msg("模型 / 供应商") : $tr.breakdown.models}<span>{rows.length}</span></div>
+        <span class="column-title">{msg("费用")}</span>
+        <span class="model-tokens">{msg("Token")}</span>
+        <span class="model-ratio">{byTokens ? msg("用量占比") : msg("费用占比")}</span>
       </div>
       {#each rows as row (row.model_key)}
         {@const percent = sharePercent(byTokens ? row.tokens : row.cost, modelsTotal)}
-        {@const tokenText = row.tokens.toLocaleString("zh-CN")}
+        {@const tokenText = row.tokens.toLocaleString(intlLocale())}
         {@const active = !byAgent && openModel === row.model_key}
         {@const rawName = row.model_key.split("\x1f", 1)[0]}
         <button class="model-row" class:by-tokens={byTokens} data-agent={byAgent ? row.model_key : undefined}
           style:--series={byAgent ? "var(--agent-color, var(--tide))" : modelColor(row.model_key)}
           type="button" class:focused={highlightedKey === row.model_key}
           aria-expanded={byAgent ? undefined : active}
-          aria-label={[row.display_name, row.provider, byAgent ? "查看时段请求" : "计费明细"].filter(Boolean).join(" · ")}
+          aria-label={[localModelLabel(row.display_name), row.provider && localModelLabel(row.provider), byAgent ? msg("查看时段请求") : msg("计费明细")].filter(Boolean).join(" · ")}
           onclick={() => { if (byAgent) openGroup?.(row); else openModel = active ? "" : row.model_key; }}
           onmouseenter={() => { if (percent) highlightedKey = row.model_key; }}
           onmouseleave={() => { highlightedKey = ""; }}>
           {#if byAgent}
-            <Mark id={row.model_key} name={row.display_name} />
+            <Mark id={row.model_key} />
           {:else}<span class="model-bar" class:active></span>{/if}
-          <span class="model-name" title={[row.display_name, row.provider, shareLabel(percent)].filter(Boolean).join(" · ")}>
-            {row.display_name}
-            {#if row.provider}<small>{row.provider}</small>{/if}
+          <span class="model-name" title={[localModelLabel(row.display_name), row.provider && localModelLabel(row.provider), shareLabel(percent)].filter(Boolean).join(" · ")}>
+            {localModelLabel(row.display_name)}
+            {#if row.provider}<small>{localModelLabel(row.provider)}</small>{/if}
           </span>
-          <span class="model-cost" title={row.pricing_available === false ? "有未计价的用量，金额仅包含已知官方单价的部分" : byAgent ? "点击查看此来源的时段请求" : "点击查看计费档位和单价"}>{row.pricing_available === false && !row.cost ? "未计价" : formatModelCost(row.cost, row.pricing_available, row.model_key, $tr)}</span>
-          <span class="model-tokens" title={tokenText + " Token"}>
+          <span class="model-cost" title={row.pricing_available === false ? msg("有未计价的用量，金额仅包含已知官方单价的部分") : byAgent ? msg("点击查看此来源的时段请求") : msg("点击查看计费档位和单价")}>{row.pricing_available === false && !row.cost ? msg("未计价") : formatModelCost(row.cost, row.pricing_available, row.model_key, $tr)}</span>
+          <span class="model-tokens" title={tokenText + msg(" Token")}>
             {formatTokens(row.tokens)}
           </span>
           <span class="model-ratio">{shareLabel(percent)}</span>
@@ -361,24 +363,24 @@
         </button>
         {#if active}
           <div class="model-rates sub-group">
-            <div class="sku">{rawName}{#if row.provider} · {row.provider}{/if}
-              {#if openGroup}<button class="requests-link" onclick={() => openGroup?.(row)}>查看请求 →</button>{/if}
+            <div class="sku">{localModelLabel(rawName)}{#if row.provider} · {localModelLabel(row.provider)}{/if}
+              {#if openGroup}<button class="requests-link" onclick={() => openGroup?.(row)}>{msg("查看请求 →")}</button>{/if}
             </div>
             {#each row.rates ?? [] as band}
               {@const rate = band.rate}
               <div class="band">
                 <div>
-                  <strong>{rate ? priceBand(rate) : "未计价"}</strong>
-                  <span>{fmtInt(band.count)} 条 · {formatTokens(band.tokens)} Token</span>
+                  <strong>{rate ? priceBand(rate) : msg("未计价")}</strong>
+                  <span>{msg("{0} 条记录", fmtInt(band.count))} · {formatTokens(band.tokens)}{msg(" Token")}</span>
                   {#if rate}<b>{fmtCost(band.cost, $settings.currency === "CNY" ? "CNY" : "USD")}</b>{/if}
                 </div>
                 {#if rate}
                   {#if rate.threshold}
-                    <p>单次输入（含缓存）{rate.tier === "long" ? ">" : "≤"} {fmtInt(rate.threshold)} Token</p>
+                    <p>{msg("单次输入（含缓存）")}{rate.tier === "long" ? ">" : "≤"} {fmtInt(rate.threshold)}{msg(" Token")}</p>
                   {/if}
-                  <p>每百万 Token（{rate.cny ? "元" : "美元"}） · 输入 {rate.input} · 缓存读取 {rate.read} · 输出 {rate.output}</p>
+                  <p>{msg("每百万 Token（")}{rate.cny ? msg("元") : msg("美元")}{msg("） · 输入")} {rate.input} {msg("· 缓存读取")} {rate.read} {msg("· 输出")} {rate.output}</p>
                 {:else if band.issue === "unknown_model" && modelHints?.[rawName]}
-                  <p>同名请求曾返回 {modelName(modelHints[rawName])}。这部分仅有别名，未计入费用。</p>
+                  <p>{msg("同名请求曾返回")} {modelName(modelHints[rawName])}{msg("。这部分仅有别名，未计入费用。")}</p>
                 {:else}
                   <p>{priceIssue(band.issue ?? undefined)}</p>
                 {/if}
@@ -728,7 +730,6 @@
   .model-tokens {
     min-width: 56px; text-align: right;
   }
-  .model-row[data-agent] :global(.mark), .model-row[data-agent] :global(svg) { width: 15px; height: 15px; }
   .model-row[data-agent] :global(.mark) { margin-left: -3px; }
   .model-row[data-agent] .model-name { padding-left: 4px; }
   .requests-link { color: var(--tide); border: 0; background: none; padding: 0; cursor: var(--cursor-action); font: inherit; margin-left: 6px; }

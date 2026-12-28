@@ -18,8 +18,8 @@ export const en = {
     copy: "Copy",
     copied: "Copied",
     free: "Free",
-    unpriced: "N/A",
-    partialCost: (known) => known + " + N/A",
+    unpriced: "Unpriced",
+    partialCost: (known) => "≥" + known,
   },
 
   time: {
@@ -55,9 +55,9 @@ export const en = {
   popover: {
     tabUsage: "Usage",
     tabToday: "Today",
-    tabWeekToDate: "WTD",
-    tabMonthToDate: "MTD",
-    tabYearToDate: "YTD",
+    tabWeekToDate: "This week",
+    tabMonthToDate: "This month",
+    tabYearToDate: "This year",
     tabLast24h: "Last 24h",
     tabLast7d: "Last 7d",
     tabLastMonth: "Last month",

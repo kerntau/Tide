@@ -10,7 +10,7 @@ pub mod usage;
 use commands::{float_ball, AppState};
 use std::time::Duration;
 use tauri::{
-    menu::{MenuBuilder, MenuItemBuilder},
+    menu::{MenuBuilder, MenuItem, MenuItemBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Emitter, Manager, WindowEvent,
 };
@@ -21,6 +21,49 @@ enum InspectTarget {
     Live,
     Agents,
     Session { agent: String, session: String },
+}
+
+struct TrayItems([MenuItem<tauri::Wry>; 5]);
+
+const TRAY_ZH: [&str; 5] = [
+    "打开 Tide",
+    "Agent 速览",
+    "切换悬浮球",
+    "检查更新",
+    "退出 Tide",
+];
+const TRAY_EN: [&str; 5] = [
+    "Open Tide",
+    "Agent overview",
+    "Toggle floating widget",
+    "Check for updates",
+    "Quit Tide",
+];
+const TRAY_TITLE: &str = "Tide · 本地用量监控";
+
+/// 原位更新托盘文字，保留菜单项标识、快捷操作与悬浮球的显示状态。
+#[tauri::command]
+fn set_tray_language(
+    window: tauri::WebviewWindow,
+    items: tauri::State<'_, TrayItems>,
+    english: bool,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("仅主窗口可更改托盘语言".into());
+    }
+    let labels = if english { TRAY_EN } else { TRAY_ZH };
+    for (item, label) in items.0.iter().zip(labels) {
+        item.set_text(label).map_err(|e| e.to_string())?;
+    }
+    if let Some(tray) = window.app_handle().tray_by_id("main") {
+        tray.set_tooltip(Some(if english {
+            "Tide · Local usage monitor"
+        } else {
+            TRAY_TITLE
+        }))
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// 从悬浮球、托盘和第二次启动恢复同一个桌面窗口。
@@ -191,11 +234,11 @@ pub fn run() {
             if let Err(error) = taskbar::set_window_id(window.hwnd()?.0, &app.config().identifier) {
                 tracing::warn!("设置 Tide 任务栏分组失败：{error}");
             }
-            let show = MenuItemBuilder::with_id("show", "打开 Tide").build(app)?;
-            let agents = MenuItemBuilder::with_id("agents", "Agent 速览").build(app)?;
-            let ball = MenuItemBuilder::with_id("ball", "切换悬浮球").build(app)?;
-            let update = MenuItemBuilder::with_id("update", "检查更新").build(app)?;
-            let quit = MenuItemBuilder::with_id("quit", "退出 Tide").build(app)?;
+            let show = MenuItemBuilder::with_id("show", TRAY_ZH[0]).build(app)?;
+            let agents = MenuItemBuilder::with_id("agents", TRAY_ZH[1]).build(app)?;
+            let ball = MenuItemBuilder::with_id("ball", TRAY_ZH[2]).build(app)?;
+            let update = MenuItemBuilder::with_id("update", TRAY_ZH[3]).build(app)?;
+            let quit = MenuItemBuilder::with_id("quit", TRAY_ZH[4]).build(app)?;
             let menu = MenuBuilder::new(app)
                 .item(&show)
                 .item(&agents)
@@ -204,10 +247,11 @@ pub fn run() {
                 .item(&update)
                 .item(&quit)
                 .build()?;
+            app.manage(TrayItems([show, agents, ball, update, quit]));
             let icon = app.default_window_icon().ok_or("缺少托盘图标")?.clone();
             TrayIconBuilder::with_id("main")
                 .icon(icon)
-                .tooltip("Tide · 本地用量监控")
+                .tooltip(TRAY_TITLE)
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
@@ -294,6 +338,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            set_tray_language,
             commands::snapshot,
             commands::history,
             commands::desktop_usage,

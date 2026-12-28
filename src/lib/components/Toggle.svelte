@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { msg } from "../i18n/desktop.js";
   import {
     getUsageProviderLabel,
     getUsageProviderLogoKind,
@@ -54,8 +55,8 @@
         class:icon={iconTabs}
         onclick={() => onChange(opt.value)}
         title={desktop && opt.value === "all"
-          ? agentCount ? "查看列表中 " + agentCount + " 个 Agent 的总用量" : "查看总用量"
-          : vertical ? "查看 " + opt.label + " 的用量" + (opt.running ? " · 运行中" : "") : opt.label}
+          ? agentCount ? msg("查看列表中 {0} 个 Agent 的总用量", agentCount) : msg("查看总用量")
+          : vertical ? msg("查看 {0} 的用量", opt.label) + (opt.running ? msg(" · 运行中") : "") : opt.label}
         aria-label={opt.label}
         aria-pressed={showSelection && active === opt.value}
       >
@@ -67,7 +68,7 @@
               {#if opt.value === "all"}
                 <Icon name="models" size={16} />
               {:else}
-                <Mark id={opt.value} name={opt.label} />
+                <Mark id={opt.value} size={vertical ? 18 : 16} />
               {/if}
             </span>
           {/if}
@@ -75,7 +76,7 @@
           {#if vertical && opt.value === "all" && agentCount}
             <span class="count" aria-hidden="true">{agentCount}</span>
           {/if}
-          {#if vertical && opt.running}<span class="running" aria-label="运行中"></span>{/if}
+          {#if vertical && opt.running}<span class="running" aria-label={msg("运行中")}></span>{/if}
         {/if}
       </button>
     {/each}
@@ -120,11 +121,9 @@
     height: 16px;
     flex: none;
   }
-  .agent-logo :global(.mark) { width: 100%; height: 100%; }
-  .agent-logo :global(.mark svg) { display: block; width: 15px; height: 15px; }
+  .vertical .agent-logo { width: 18px; height: 18px; }
   @container (max-width: 1120px) {
     .desktop .tabbar > button { font-size: var(--fs-small); padding: 5px 3px; gap: 4px; letter-spacing: 0; }
-    .agent-logo { width: 16px; height: 16px; }
   }
   .desktop.vertical { min-height: 0; overflow-y: auto; scrollbar-width: thin; }
   .desktop.vertical .tabbar {

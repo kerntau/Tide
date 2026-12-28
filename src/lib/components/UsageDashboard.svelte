@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { localNotice, msg } from "../i18n/desktop.js";
   import { activeOffset, activePeriod, activeProvider, chartSegmentMode } from "../stores/usage.js";
   import { invoke } from "@tauri-apps/api/core";
   import { onDestroy, untrack } from "svelte";
@@ -38,10 +39,10 @@
   let data = $derived(result?.range === rangeKey && !error ? result.data : null);
   // 用同一周期的四项互斥用量计算占比，推理用量已包含在输出中。
   let distribution = $derived(data ? [
-    { label: "新输入", value: data.input_tokens, color: "var(--input)" },
-    { label: "输出", value: data.output_tokens, color: "var(--output)" },
-    { label: "缓存读取", value: data.cache_read_tokens, color: "var(--read)" },
-    { label: "缓存写入", value: data.cache_write_5m_tokens + data.cache_write_1h_tokens, color: "var(--write)" },
+    { label: msg("新输入"), value: data.input_tokens, color: "var(--input)" },
+    { label: msg("输出"), value: data.output_tokens, color: "var(--output)" },
+    { label: msg("缓存读取"), value: data.cache_read_tokens, color: "var(--read)" },
+    { label: msg("缓存写入"), value: data.cache_write_5m_tokens + data.cache_write_1h_tokens, color: "var(--write)" },
   ] : []);
   let sum = $derived(distribution.reduce((total, item) => total + item.value, 0));
   let loading = $state(false);
@@ -77,18 +78,15 @@
     const agent = byAgent ? row.model_key : $activeProvider === "all" ? "" : $activeProvider;
     const raw = row.model_key.split("\x1f")[0];
     openWindow({
-      since, until, agent, label: "看板所选时段",
+      since, until, agent, bucket: "period",
       model: byAgent ? "" : row.provider ? raw + " · " + row.provider : raw,
     });
   }
-  function inspectBucket(key: string, label: string) {
+  function inspectBucket(key: string) {
     const bounds = data?.request_window && chartRequestWindow(key, data.request_window);
     if (!bounds) return;
     const [since, until] = bounds;
-    const day = new Date(since * 1000);
-    const caption = key.includes("T") ? (day.getMonth() + 1) + "月" + day.getDate() + "日 " + label
-      : key.length === 7 ? key.slice(0, 4) + "年" + label : label;
-    openWindow({ since, until, agent: $activeProvider === "all" ? "" : $activeProvider, label: caption });
+    openWindow({ since, until, agent: $activeProvider === "all" ? "" : $activeProvider, bucket: key });
   }
 
   let docked = $derived(rowCount > 0 && reportHeight >= 318 + rowHeight * rowCount);
@@ -146,8 +144,8 @@
 
 {#snippet composition()}
   {#if sum}
-    <section class="composition" class:docked aria-label="Token 构成">
-      <h2>Token 构成</h2>
+    <section class="composition" class:docked aria-label={msg("Token 构成")}>
+      <h2>{msg("Token 构成")}</h2>
       <div class="composition-bar" aria-hidden="true">
         {#each distribution as item}
           {#if item.value}<i style:background={item.color} style:flex-grow={item.value}></i>{/if}
@@ -157,7 +155,7 @@
         {#each distribution as item}
           <div style:--color={item.color} style:--fraction={item.value / sum}>
             <dt><i></i>{item.label}</dt>
-            <dd title={fmtInt(item.value) + " Token"}>{fmtCompact(item.value)}</dd>
+            <dd title={fmtInt(item.value) + msg(" Token")}>{fmtCompact(item.value)}</dd>
             <dd>{fmtPercent(item.value / sum)}</dd>
           </div>
         {/each}
@@ -166,7 +164,7 @@
   {/if}
 {/snippet}
 
-<section class="usage-dashboard" data-provider={brand} aria-label="用量看板">
+<section class="usage-dashboard" data-provider={brand} aria-label={msg("用量看板")}>
   <div class="period" aria-busy={loading}>
     <TimeTabs active={$activePeriod} onChange={changePeriod} />
     {#if $activePeriod !== "5h" && data}
@@ -183,15 +181,15 @@
 
   {#if error}
     <div class="error" role="alert">
-      <span>用量读取失败，{error}</span>
-      <button onclick={refresh}>重试</button>
+      <span>{msg("用量读取失败，")}{localNotice(error)}</span>
+      <button onclick={refresh}>{msg("重试")}</button>
     </div>
   {/if}
   {#if data}
     {#key currency}
       <MetricsRow {data} />
       {#if data.total_tokens || data.total_cost}
-        <section class="reports" bind:clientHeight={reportHeight} aria-label="用量分析" aria-busy={loading}>
+        <section class="reports" bind:clientHeight={reportHeight} aria-label={msg("用量分析")} aria-busy={loading}>
           <div class="plot">
             <Chart
               desktop
@@ -225,12 +223,12 @@
         </section>
       {:else}
         <div class="empty" role="status">
-          {snapshot.backfill.done ? "该时段暂无用量记录" : "正在读取本地会话…"}
+          {snapshot.backfill.done ? msg("该时段暂无用量记录") : msg("正在读取本地会话…")}
         </div>
       {/if}
     {/key}
   {:else if !error}
-    <div class="empty pending" role="status"><span>正在统计用量…</span></div>
+    <div class="empty pending" role="status"><span>{msg("正在统计用量…")}</span></div>
   {/if}
 </section>
 

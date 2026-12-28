@@ -29,28 +29,51 @@
   import ProviderLogo from "../components/ProviderLogo.svelte";
   import Icon from "./Icon.svelte";
 
-  let { id, name }: { id: string; name: string } = $props();
+  let { id, size = 16 }: { id: string; size?: number | "tile" } = $props();
   const provider = $derived(id.startsWith("claude-") ? "claude" : id);
   const logo = $derived(logos.get(id));
+  const side = $derived(size === "tile" ? 32 : size);
+  // 保留图标自带留白，按实际墨迹面积补偿。使用整数像素，避免小尺寸二次缩放。
+  const glyph = $derived.by(() => {
+    const px = size === "tile" ? 21 : size;
+    if (id === "cursor" || id === "pi-desktop") return Math.round(px * 1.14);
+    if (id === "pi") return Math.round(px * .84);
+    return px;
+  });
 </script>
 
-<span class="mark" data-agent={id} aria-hidden="true">
+<span class="mark" class:tile={size === "tile"} style:--side={side + "px"} data-agent={id} aria-hidden="true">
   {#if logo}
-    <img src={logo} alt={name} draggable="false"
+    <img src={logo} alt="" width={glyph} height={glyph} draggable="false"
       class:light={id === "pi" || id === "mimocode"}
       class:dark={id === "copilot" || id === "t3"} />
   {:else if provider === "claude" || provider === "codex" || provider === "gemini" || provider === "kimi" || provider === "cursor"}
-    <span data-provider={provider}><ProviderLogo kind={provider} size={30} /></span>
+    <ProviderLogo kind={provider} size={glyph} />
   {:else}
-    <Icon name="agents" />
+    <Icon name="agents" size={glyph} />
   {/if}
 </span>
 
 <style>
-  .mark, [data-provider] { display: grid; place-items: center; }
-  .mark { width: 36px; height: 36px; flex: none; }
-  [data-provider] { color: var(--agent-color, var(--accent)); }
-  img { width: min(100%, 30px); height: min(100%, 30px); object-fit: contain; }
+  .mark {
+    display: inline-grid;
+    grid-template: 100% / 100%;
+    place-items: center;
+    flex: none;
+    width: var(--side);
+    height: var(--side);
+    line-height: 0;
+    color: var(--agent-color, var(--tide));
+    pointer-events: none;
+  }
+  .tile {
+    border-radius: 9px;
+    background: color-mix(in srgb, currentColor 7%, var(--tide-panel));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 12%, transparent);
+  }
+  img { display: block; object-fit: contain; }
   :global([data-theme="light"]) .light,
   :global([data-theme="dark"]) .dark { filter: invert(1); }
+  :global([data-theme="light"]) [data-agent="qoder-cn"] img { filter: brightness(.7); }
+  :global([data-theme="dark"]) [data-agent="dsh"] img { filter: brightness(1.35); }
 </style>

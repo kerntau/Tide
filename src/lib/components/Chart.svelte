@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { localModelLabel, msg } from "../i18n/desktop.js";
   import ChartTooltip from "./ChartTooltip.svelte";
   import { tr } from "../i18n/index.js";
   import { tick, untrack, type Snippet } from "svelte";
@@ -127,8 +128,12 @@
   let plotHeight = $state(0);
   let chartHeight = $derived(desktop && plotHeight ? plotHeight : 108);
   let chartWidth = $derived(desktop && plotWidth ? plotWidth : 280);
-  let interval = $derived($activePeriod === "year" ? "每月" :
-    $activePeriod === "week" || $activePeriod === "month" ? "每日" : "每小时");
+  const chartTitle = $derived.by(() => {
+    if ($chartMode === "pie") return byTokens ? msg("用量占比") : msg("费用占比");
+    if ($activePeriod === "year") return byTokens ? msg("每月用量") : msg("每月费用");
+    if ($activePeriod === "week" || $activePeriod === "month") return byTokens ? msg("每日用量") : msg("每日费用");
+    return byTokens ? msg("每小时用量") : msg("每小时费用");
+  });
 
   // 桌面图的刻度与每个桶的中心对齐，窄窗自动减少标签。
   let axisTicks = $derived.by(() => {
@@ -332,7 +337,7 @@
   function segDisplayName(modelKey: string, modelName: string): string {
     if (modelKey === "project:none") return $tr.breakdown.noProject;
     if (modelKey === "project:other") return $tr.chart.otherProjects;
-    return deviceNameMap ? (deviceNameMap.get(modelKey) ?? modelName) : modelName;
+    return deviceNameMap ? (deviceNameMap.get(modelKey) ?? modelName) : localModelLabel(modelName);
   }
 
   let legendModels = $derived(() => {
@@ -656,7 +661,7 @@
     <div class="ch-left">
       <span class="ch-t">
         {#if desktop}
-          {$chartMode === "pie" ? (byTokens ? "用量占比" : "费用占比") : interval + (byTokens ? "用量" : "费用")}
+          {chartTitle}
         {:else}
           {$tr.chart.title(byTokens, segmentNoun)}
         {/if}
@@ -687,8 +692,8 @@
     </div>
     <div class="ch-right">
       <div class="mode-toggle seg-toggle">
-        <button type="button" class:on={!byTokens} aria-pressed={!byTokens} title={$tr.chart.showCost} onclick={() => chartMetric.set("cost")}>{desktop ? "费用" : currencySymbol()}</button>
-        <button type="button" class:on={byTokens} aria-pressed={byTokens} title={$tr.chart.showTokens} onclick={() => chartMetric.set("tokens")}>{desktop ? "Token" : "T"}</button>
+        <button type="button" class:on={!byTokens} aria-pressed={!byTokens} title={$tr.chart.showCost} onclick={() => chartMetric.set("cost")}>{desktop ? msg("费用") : currencySymbol()}</button>
+        <button type="button" class:on={byTokens} aria-pressed={byTokens} title={$tr.chart.showTokens} onclick={() => chartMetric.set("tokens")}>{desktop ? msg("Token") : "T"}</button>
       </div>
       {#if deviceBuckets || canGroupProjects || agentBuckets?.length}
         <div class="mode-toggle seg-toggle">
@@ -698,7 +703,7 @@
           {/if}
           {#if agentBuckets?.length}
             <button type="button" class:on={segmentMode === "agent"} aria-pressed={segmentMode === "agent"}
-              title="按应用来源分组" onclick={() => chartSegmentMode.set("agent")}>来源</button>
+              title={msg("按应用来源分组")} onclick={() => chartSegmentMode.set("agent")}>{msg("来源")}</button>
           {/if}
           {#if canGroupProjects}
             <button type="button" class:on={segmentMode === "project"} aria-pressed={segmentMode === "project"} title={$tr.chart.byProject} onclick={() => chartSegmentMode.set("project")}>{desktop ? $tr.breakdown.projects : "P"}</button>
@@ -757,7 +762,7 @@
     {@const extra = segs.length > limit ? segs.slice(limit) : []}
     <div class="detail-head">
       <span class="detail-label">{displayed.label}</span>
-      <span class="detail-total">{fmtVal(displayed.total)}{desktop && byTokens ? " Token" : ""}</span>
+      <span class="detail-total">{fmtVal(displayed.total)}{desktop && byTokens ? msg(" Token") : ""}</span>
     </div>
     {#if segs.length > 0}
       <div class="detail-rows">
@@ -770,7 +775,7 @@
         {/each}
         {#if extra.length}
           <div class="detail-row">
-            <span class="detail-name">其余 {extra.length} 个{segmentNoun}</span>
+            <span class="detail-name">{msg("其余 {0} 个{1}", extra.length, segmentNoun)}</span>
             <span class="detail-cost">{fmtVal(extra.reduce((sum, seg) => sum + val(seg), 0))}</span>
           </div>
         {/if}
@@ -818,7 +823,7 @@
       {#key `${dataKey}-${$chartMode}-${$chartMetric}`}
       <div class="chart-fade">
         {#if noCost}
-          <div class="pie-empty-state">该时段暂无费用记录</div>
+          <div class="pie-empty-state">{msg("该时段暂无费用记录")}</div>
         {:else if $chartMode === "pie"}
           <!-- PIE / DONUT CHART -->
           {@const arcs = pieArcs()}
@@ -875,16 +880,16 @@
               {#if sharedLegend}
                 {@const item = focus ?? arcs[0]}
                 <div class="pie-caption" title={item.name}>
-                  <span>{focus ? (segmentMode === "project" ? "当前项目" : segmentMode === "agent" ? "当前来源" : "当前模型") : byTokens ? "用量最高" : "费用最高"}</span>
+                  <span>{focus ? (segmentMode === "project" ? msg("当前项目") : segmentMode === "agent" ? msg("当前来源") : msg("当前模型")) : byTokens ? msg("用量最高") : msg("费用最高")}</span>
                   <i style:background={segmentColorFn(item.key)}></i>
                   <b>{item.name}</b>
                   {#if compactPie || !focus}<strong>{shareLabel(item.pct * 100)}</strong>{/if}
                 </div>
                 {#if compactPie}
                   <div class="share-summary">
-                    <b>{fmtVal(item.value)}{byTokens ? " Token" : ""}</b>
+                    <b>{fmtVal(item.value)}{byTokens ? msg(" Token") : ""}</b>
                     {#if arcs.length > 1}
-                      <span>其余合计 {fmtVal(total - item.value)}{byTokens ? " Token" : ""}</span>
+                      <span>{msg("其余合计")} {fmtVal(total - item.value)}{byTokens ? msg(" Token") : ""}</span>
                     {/if}
                   </div>
                 {/if}
@@ -1053,8 +1058,8 @@
       {#if desktop && $chartMode !== "pie" && !noCost}
         {#if inspectBucket && visibleBuckets.length}
           <button type="button" class="time-probe" class:available={!!pointed?.segments.length}
-            aria-label={pointed ? bucketAriaLabel(pointed) + (pointed.segments.length ? "，回车查看请求" : "，无请求")
-              : "使用左右方向键选择时段，回车查看请求"}
+            aria-label={pointed ? bucketAriaLabel(pointed) + (pointed.segments.length ? msg("，回车查看请求") : msg("，无请求"))
+              : msg("使用左右方向键选择时段，回车查看请求")}
             aria-keyshortcuts="ArrowLeft ArrowRight Home End Enter Escape"
             onpointerenter={pointAt} onpointermove={pointAt}
             onfocus={(e) => { if (e.currentTarget.matches(":focus-visible")) focusBucket(visibleBuckets.length - 1); }}
@@ -1064,7 +1069,7 @@
           {#if pointed}
             {@render detailRows(pointed)}
             {#if inspectBucket && pointed.sort_key && pointed.segments.length}
-              <div class="inspect-hint">{keyboard ? "按回车" : "点击"}查看该时段请求</div>
+              <div class="inspect-hint">{keyboard ? msg("按回车查看该时段请求") : msg("点击查看该时段请求")}</div>
             {/if}
           {/if}
         </ChartTooltip>

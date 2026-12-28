@@ -2,6 +2,7 @@
 import type { DateParts, Messages } from "../i18n/messages.js";
 import type { UsagePayload } from "../types/index.js";
 import { en } from "../i18n/en.js";
+import { formatPriceAmount } from "./tokenCount.js";
 
 const CURRENCY_SYMBOLS: Record<string, string> = {
   USD: "$",
@@ -42,6 +43,7 @@ export function convertCost(value: number): number {
   return value * rateFor(activeCurrency);
 }
 
+/** 按当前显示币种和汇率格式化看板金额。 */
 export function formatCost(value: number): string {
   const symbol = CURRENCY_SYMBOLS[activeCurrency] ?? "$";
   const converted = value * rateFor(activeCurrency);
@@ -49,7 +51,7 @@ export function formatCost(value: number): string {
     return `${symbol}${Math.round(converted)}`;
   }
   if (converted > 0 && converted < 0.005) return "<" + symbol + "0.01";
-  return `${symbol}${converted.toFixed(2)}`;
+  return symbol + formatPriceAmount(converted);
 }
 
 /**
@@ -95,7 +97,7 @@ export function formatModelCost(
   return formatCost(value);
 }
 
-export { formatTokens, formatChineseNumber as formatAxisTokens } from "./tokenCount.js";
+export { formatTokens, formatCompact as formatAxisTokens } from "./tokenCount.js";
 
 /** Short past offset from now, e.g. "5m ago" (footer, synced devices). */
 export function formatTimeAgo(isoString: string, t: Messages, now = Date.now()): string {

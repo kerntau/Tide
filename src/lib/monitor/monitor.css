@@ -136,7 +136,7 @@
   .live .note { font-size: 12px; color: var(--muted); padding: 10px var(--pad); border-top: var(--hairline) }
   .live .warning { background: color-mix(in srgb, var(--amber) 12%, var(--paper)); color: var(--amber) }
   .live .failed { color: var(--red) }
-  .session-list { --session-height: 58px; --session-gap: 12px; --session-start: 54px }
+  .session-list { --session-height: 58px; --session-gap: 12px; --session-start: 50px }
   .session-entry {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;

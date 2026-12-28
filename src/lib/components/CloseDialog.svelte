@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { msg } from "../i18n/desktop.js";
   import { invoke } from "@tauri-apps/api/core";
   import { tick } from "svelte";
   import icon from "../assets/app-icon.png";
@@ -32,7 +33,7 @@
       await invoke("close_main_window", { action: action === "cancel" ? "tray" : action });
       dialog.close();
     } catch (cause) {
-      error = "操作失败，" + String(cause);
+      error = msg("操作失败，") + String(cause);
     } finally {
       busy = false;
     }
@@ -48,24 +49,24 @@
 >
   <header>
     <img src={icon} width="36" height="36" alt="" />
-    <h2 id="close-title">{source === "close" ? "关闭窗口后继续监控？" : "退出 Tide？"}</h2>
+    <h2 id="close-title">{source === "close" ? msg("关闭窗口后继续监控？") : msg("退出 Tide？")}</h2>
   </header>
   <p id="close-note">
     {#if source === "close"}
-      最小化到托盘后，Tide 会在后台继续统计用量{ball ? "，悬浮球保持显示" : ""}。点击托盘图标即可恢复窗口。
+      {ball ? msg("Tide 将在后台继续统计用量，悬浮球保持显示。") : msg("Tide 将在后台继续统计用量。")} {msg("点击托盘图标即可恢复窗口。")}
     {:else}
-      退出后将停止实时监控{ball ? "并关闭悬浮球" : ""}，本地会话记录会保留。
+      {ball ? msg("退出会停止实时监控并关闭悬浮球。") : msg("退出会停止实时监控。")} {msg("本地会话记录会保留。")}
     {/if}
   </p>
   {#if error}<p role="alert">{error}</p>{/if}
   <footer>
     {#if source === "close"}
-      <button class="exit" disabled={busy} onclick={() => choose("quit")}>退出 Tide</button>
-      <button disabled={busy} onclick={() => choose("cancel")}>取消</button>
-      <button class="primary" bind:this={primary} disabled={busy} onclick={() => choose("tray")}>最小化到托盘</button>
+      <button class="exit" disabled={busy} onclick={() => choose("quit")}>{msg("退出 Tide")}</button>
+      <button disabled={busy} onclick={() => choose("cancel")}>{msg("取消")}</button>
+      <button class="primary" bind:this={primary} disabled={busy} onclick={() => choose("tray")}>{msg("最小化到托盘")}</button>
     {:else}
-      <button bind:this={primary} disabled={busy} onclick={() => choose("cancel")}>取消</button>
-      <button class="primary" disabled={busy} onclick={() => choose("quit")}>退出 Tide</button>
+      <button bind:this={primary} disabled={busy} onclick={() => choose("cancel")}>{msg("取消")}</button>
+      <button class="primary" disabled={busy} onclick={() => choose("quit")}>{msg("退出 Tide")}</button>
     {/if}
   </footer>
 </dialog>

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { localNotice, msg } from "./lib/i18n/desktop.js";
+  import { changeLanguage, locale } from "./lib/i18n/language.js";
   import { onMount, tick } from "svelte";
   import Toggle from "./lib/components/Toggle.svelte";
   import { invoke } from "@tauri-apps/api/core";
@@ -17,7 +19,7 @@
   import { activeProvider } from "./lib/stores/usage";
   import { settings } from "./lib/stores/settings";
   import { setCurrency, setRates } from "./lib/utils/format";
-  import { formatChineseNumber } from "./lib/monitor/requestLog";
+  import { formatCompact } from "./lib/monitor/requestLog";
   import { AGENT_NAMES, CNY_RATE, fmtInt, fmtTime, totalTokens, type Currency, type Snapshot, type RequestWindow } from "./lib/monitor/types";
 
   const pages = [
@@ -59,38 +61,57 @@
     : sample);
   let sourceOptions = $derived([
     ...(!selected || (snapshot?.agents.length ?? 0) > 1
-      ? [{ value: "all", label: "用量汇总", running: false }] : []),
+      ? [{ value: "all", label: msg("用量汇总"), running: false }] : []),
     ...(snapshot?.agents ?? [])
       .filter((agent) => agent.parser && (selected || agent.running || agent.all.messages || agent.last_activity != null || agent.id === $activeProvider))
       .map((agent) => ({ value: agent.id, label: agent.name, running: agent.running })),
   ]);
-  let sampleError = $state("");
-  let ballError = $state("");
-  let themeError = $state("");
+  let sampleError = $state<(() => string) | null>(null);
+  let ballError = $state<(() => string) | null>(null);
+  let languageError = $state<(() => string) | null>(null);
+  let themeError = $state<(() => string) | null>(null);
   let theme = $state<Theme>(localStorage.getItem("desktop-theme") === "dark" ? "dark" : "light");
-  let themeLabel = $derived(theme === "dark" ? "切换到浅色模式" : "切换到深色模式");
+  let themeLabel = $derived(theme === "dark" ? msg("切换到浅色模式") : msg("切换到深色模式"));
   let currency = $state<Currency>(localStorage.getItem("desktop-currency") === "CNY" ? "CNY" : "USD");
   let ball = $state(false);
   let ballSurface = $state(localStorage.getItem("tide-ball-surface") === "solid" ? "solid" : "glass");
-  const surfaces = [{ id: "glass", label: "磨砂玻璃" }, { id: "solid", label: "纯色" }];
+  const surfaces = $derived([{ id: "glass", label: msg("磨砂玻璃") }, { id: "solid", label: msg("纯色") }]);
   let surfaceMenu: HTMLDivElement;
   let switching = $state(false);
   let sampling: Promise<void> | undefined;
   let applying = $state(false);
-  let warnings = $derived([sampleError, ballError, themeError, ...(snapshot?.warnings ?? [])].filter(Boolean));
+  const warnings = $derived([
+    sampleError?.(), ballError?.(), themeError?.(), languageError?.(), ...(snapshot?.warnings ?? []),
+  ].filter((text): text is string => !!text));
+
+  const languageAction = $derived($locale === "en" ? "切换至简体中文" : "Switch to English");
+
+  function switchLanguage() {
+    changeLanguage($locale === "en" ? "zh-Hans" : "en");
+  }
+
+  $effect(() => {
+    const english = $locale === "en";
+    let active = true;
+    languageError = null;
+    void invoke("set_tray_language", { english }).catch((error) => {
+      if (active) languageError = () => msg("托盘语言切换失败，") + String(error);
+    });
+    return () => { active = false; };
+  });
 
   setRates({ CNY: CNY_RATE });
   $effect.pre(() => {
     document.documentElement.dataset.theme = theme;
     setCurrency(currency);
-    settings.update((current) => ({ ...current, theme, currency, language: "zh-Hans" }));
+    settings.update((current) => ({ ...current, theme, currency }));
   });
 
   $effect(() => {
     localStorage.setItem("desktop-theme", theme);
     void getCurrentWindow().setTheme(theme).then(
-      () => { themeError = ""; },
-      (error) => { themeError = "窗口主题设置失败，" + String(error); },
+      () => { themeError = null; },
+      (error) => { themeError = () => msg("窗口主题设置失败，") + String(error); },
     );
   });
 
@@ -152,40 +173,41 @@
   function openCommands() {
     if (!snapshot || launching) return;
     const actions: TideAction[] = [
-      { title: "搜索全部请求", group: "常用操作", icon: "search", terms: "历史 日志 模型 查找 find logs",
+      { title: msg("搜索全部请求"), group: msg("常用操作"), icon: "search", terms: "历史 日志 模型 查找 find logs history model",
         shortcut: shortcutKey + "F", run: () => void inspectRequests() },
-      { title: "排查异常请求", group: "常用操作", icon: "activity", detail: "近 1 小时",
+      { title: msg("排查异常请求"), group: msg("常用操作"), icon: "activity", detail: msg("近 1 小时"),
         terms: "失败 报错 限流 超时 错误 断开 error", run: () => void inspectRequests("failed") },
-      { title: "查看慢请求", group: "常用操作", icon: "clock", detail: "近 1 小时 · 耗时 ≥ 30 秒",
+      { title: msg("查看慢请求"), group: msg("常用操作"), icon: "clock", detail: msg("近 1 小时 · 耗时 ≥ 30 秒"),
         terms: "延迟 慢速 latency", run: () => void inspectRequests("slow") },
     ];
     pages.forEach((tab, index) => actions.push({
-      title: tab.title, group: "页面", icon: tab.icon, terms: tab.id,
+      title: msg(tab.title), group: msg("页面"), icon: tab.icon, terms: tab.id,
       shortcut: shortcutKey + (index + 1), run: () => navigate(tab.id),
     }));
     for (const session of snapshot.active_sessions) {
       if (!session.has_requests) continue;
       actions.push({
         title: session.project || AGENT_NAMES[session.agent] || session.agent,
-        group: "追溯活跃会话", agent: session.agent, terms: session.id + " " + (AGENT_NAMES[session.agent] ?? ""),
+        group: msg("追溯活跃会话"), agent: session.agent, terms: session.id + " " + (AGENT_NAMES[session.agent] ?? ""),
         detail: [session.model, session.id.slice(0, 8)].filter(Boolean).join(" · "),
         run: () => void openSession(session.id, session.agent),
       });
     }
     for (const source of sourceOptions) {
       actions.push({
-        title: source.label, group: "查看用量", icon: "models", agent: source.value === "all" ? undefined : source.value,
-        detail: source.running ? "运行中" : "", run: () => chooseSource(source.value),
+        title: source.label, group: msg("查看用量"), icon: "models", agent: source.value === "all" ? undefined : source.value,
+        detail: source.running ? msg("运行中") : "", run: () => chooseSource(source.value),
       });
     }
     actions.push(
-      { title: "管理 Agent", group: "显示与偏好", icon: "filters", terms: "选择来源 设置", run: () => manager.open() },
-      { title: splitProviders ? "合并同名模型" : "按供应商区分模型", group: "显示与偏好", icon: "models", run: toggleGrouping },
-      { title: ball ? "隐藏悬浮球" : "显示悬浮球", group: "显示与偏好", icon: "activity", run: () => void toggleBall(!ball) },
-      { title: themeLabel, group: "显示与偏好", icon: theme === "dark" ? "sun" : "moon", terms: "外观 主题", run: toggleTheme },
-      { title: currency === "CNY" ? "费用显示为美元" : "费用显示为人民币", group: "显示与偏好",
+      { title: msg("管理 Agent"), group: msg("显示与偏好"), icon: "filters", terms: "选择来源 设置 settings sources", run: () => manager.open() },
+      { title: splitProviders ? msg("合并同名模型") : msg("按供应商区分模型"), group: msg("显示与偏好"), icon: "models", run: toggleGrouping },
+      { title: ball ? msg("隐藏悬浮球") : msg("显示悬浮球"), group: msg("显示与偏好"), icon: "activity", run: () => void toggleBall(!ball) },
+      { title: languageAction, group: msg("显示与偏好"), icon: "globe", terms: "语言 language 中文 English", run: switchLanguage },
+      { title: themeLabel, group: msg("显示与偏好"), icon: theme === "dark" ? "sun" : "moon", terms: "外观 主题 theme appearance", run: toggleTheme },
+      { title: currency === "CNY" ? msg("费用显示为美元") : msg("费用显示为人民币"), group: msg("显示与偏好"),
         icon: "coins", terms: "币种 CNY USD", run: () => switchCurrency(currency === "CNY" ? "USD" : "CNY") },
-      { title: "检查更新", group: "显示与偏好", icon: "tray", run: () => void updates.open() },
+      { title: msg("检查更新"), group: msg("显示与偏好"), icon: "tray", run: () => void updates.open() },
     );
     palette.open(actions);
   }
@@ -234,9 +256,9 @@
       await invoke(enabled ? "create_float_ball" : "destroy_float_ball");
       ball = enabled;
       localStorage.setItem("desktop-ball", String(enabled));
-      ballError = "";
+      ballError = null;
     } catch (error) {
-      ballError = "悬浮球切换失败，" + String(error);
+      ballError = () => msg("悬浮球切换失败，") + String(error);
     } finally {
       switching = false;
     }
@@ -268,9 +290,9 @@
       .then((result) => {
         if (grouping !== splitProviders || view !== page) return;
         if (result) sample = result;
-        sampleError = "";
+        sampleError = null;
       })
-      .catch((error) => { sampleError = "采样失败，" + String(error); })
+      .catch((error) => { sampleError = () => msg("采样失败，") + String(error); })
       .finally(() => {
         sampling = undefined;
         if (grouping !== splitProviders || view !== page) refresh();
@@ -289,7 +311,7 @@
       else localStorage.removeItem(selectionKey);
       selected = ids;
       sample = result;
-      sampleError = "";
+      sampleError = null;
       $activeProvider = ids?.length === 1 ? ids[0] : "all";
       viewport.scrollTop = 0;
     } catch (error) {
@@ -311,7 +333,7 @@
       const idle = window.setInterval(() => {
         if (sampling || applying) return;
         sampling = invoke<void>("ball_summary")
-          .catch((error) => { sampleError = "后台采样失败，" + String(error); })
+          .catch((error) => { sampleError = () => msg("后台采样失败，") + String(error); })
           .finally(() => {
             sampling = undefined;
             if (!background) refresh();
@@ -335,7 +357,7 @@
       else if (payload.view === "live" && monitor) monitor.showAllLive();
       else navigate(payload.view);
     }).catch((error) => {
-      ballError = "无法连接悬浮球，" + String(error);
+      ballError = () => msg("无法连接悬浮球，") + String(error);
     });
     const unlisten = desktop.listen<Action>("tide-tray", ({ payload }) => {
       if (payload === "shown" || payload === "hidden") {
@@ -347,7 +369,7 @@
       else if (payload === "ball") void toggleBall(!ball);
       else void closeDialog.open(payload);
     }).catch((error) => {
-      ballError = "无法连接托盘菜单，" + String(error);
+      ballError = () => msg("无法连接托盘菜单，") + String(error);
     });
     // 首次采样先将所选 Agent 同步给两个窗口共用的采集器。
     refresh();
@@ -376,22 +398,22 @@
       <div class="brand">
         <img src={icon} alt="" />Tide
       </div>
-      <button class="command-trigger" title="搜索页面、Agent、会话或请求" aria-haspopup="dialog"
+      <button class="command-trigger" title={msg("搜索页面、Agent、会话或请求")} aria-haspopup="dialog"
         aria-keyshortcuts={isMacOS() ? "Meta+k" : "Control+k"} disabled={!sample} onclick={openCommands}>
-        <Icon name="search" size={15} />快捷操作<kbd>{isMacOS() ? "⌘ K" : "Ctrl K"}</kbd>
+        <Icon name="search" size={15} />{msg("快捷操作")}<kbd>{isMacOS() ? "⌘ K" : "Ctrl K"}</kbd>
       </button>
-      <nav aria-label="监控页面" style:--index={navIndex}>
+      <nav aria-label={msg("监控页面")} style:--index={navIndex}>
         {#each pages as tab, index}
           <button
             class:active={page === tab.id}
             aria-current={page === tab.id ? "page" : undefined}
             aria-keyshortcuts={(isMacOS() ? "Meta+" : "Control+") + (index + 1)}
-            title={tab.title + "  " + shortcutKey + (index + 1)}
+            title={msg(tab.title) + "  " + shortcutKey + (index + 1)}
             onclick={() => navigate(tab.id)}
           >
-            <Icon name={tab.icon} size={16} />{tab.title}
+            <Icon name={tab.icon} size={16} />{msg(tab.title)}
             {#if tab.id === "agents" && snapshot?.active_sessions.length}
-              <span class="nav-count" title={snapshot.active_sessions.length + " 个活跃会话"}>{snapshot.active_sessions.length}</span>
+              <span class="nav-count" title={msg("{0} 个活跃会话", snapshot.active_sessions.length)}>{snapshot.active_sessions.length}</span>
             {/if}
           </button>
         {/each}
@@ -399,11 +421,11 @@
       {#if snapshot}
         {@const runningCount = sourceOptions.filter((source) => source.running).length}
         <div class="source-nav">
-          <h2>我的 Agent
-            {#if runningCount}<span>活跃 {runningCount}</span>{/if}
+          <h2>{msg("我的 Agent")}
+            {#if runningCount}<span>{msg("活跃 {0}", runningCount)}</span>{/if}
             <button class="configure" class:filtered={selected !== null}
-              aria-label="管理 Agent" aria-haspopup="dialog"
-              title={selected ? "管理 Agent · 已选 " + selected.length + " 个" : "管理所有页面和悬浮球展示的 Agent"}
+              aria-label={msg("管理 Agent")} aria-haspopup="dialog"
+              title={selected ? msg("管理 Agent · 已选 {0} 个", selected.length) : msg("管理所有页面和悬浮球展示的 Agent")}
               onclick={() => manager.open()}><Icon name="filters" size={14} /></button>
           </h2>
           <Toggle
@@ -421,42 +443,46 @@
     <div class="tools">
       <h1>
         {#if origin}
-          <button class="return-link" title={"返回" + origin.title + "  Alt+←"} aria-keyshortcuts="Alt+ArrowLeft"
-            aria-label={"返回" + origin.title} onclick={returnToOrigin}>
-            <Icon name="left" size={14} />{origin.title}
+          <button class="return-link" title={msg("返回{0}", msg(origin.title)) + "  Alt+←"} aria-keyshortcuts="Alt+ArrowLeft"
+            aria-label={msg("返回{0}", msg(origin.title))} onclick={returnToOrigin}>
+            <Icon name="left" size={14} />{msg(origin.title)}
           </button>
           <span class="slash" aria-hidden="true">/</span>
         {/if}
-        {pages[navIndex].title}
+        {msg(pages[navIndex].title)}
         {#if page === "dashboard" && $activeProvider !== "all"}
           <Icon name="right" size={14} /><span>{AGENT_NAMES[$activeProvider] ?? $activeProvider}</span>
         {/if}
       </h1>
       {#if page !== "agents"}
         <button class="manage grouping" class:filtered={splitProviders}
-          role="switch" aria-checked={splitProviders} aria-label="按供应商区分" disabled={applying}
-          title={splitProviders ? "已按供应商区分，点击合并同名模型" : "按供应商区分同名模型，不影响费用和用量"}
+          role="switch" aria-checked={splitProviders} aria-label={msg("按供应商区分")} disabled={applying}
+          title={splitProviders ? msg("已按供应商区分，点击合并同名模型") : msg("按供应商区分同名模型，不影响费用和用量")}
           onclick={toggleGrouping}>
           <Icon name={splitProviders ? "check" : "models"} size={15} />
-          <span>{splitProviders ? "已区分供应商" : "区分供应商"}</span>
+          <span>{splitProviders ? msg("已区分供应商") : msg("区分供应商")}</span>
         </button>
       {/if}
-      <div class="currencies" role="group" aria-label="费用币种" title={"参考汇率 1 USD = " + CNY_RATE + " CNY"}>
+      <div class="currencies" role="group" aria-label={msg("费用币种")} title={msg("参考汇率 1 USD = ") + CNY_RATE + " CNY"}>
         {#each currencies as unit}
           <button aria-pressed={currency === unit} onclick={() => switchCurrency(unit)}>{unit}</button>
         {/each}
       </div>
+      <button class="language" onclick={switchLanguage} title={languageAction} aria-label={languageAction}
+        lang={$locale === "en" ? "zh-Hans" : "en"}>
+        <Icon name="globe" size={15} />{$locale === "en" ? "中" : "EN"}
+      </button>
       <button class="theme" onclick={toggleTheme}
         title={themeLabel} aria-label={themeLabel}>
         <Icon name={theme === "dark" ? "sun" : "moon"} size={16} />
       </button>
       <div class="ball" aria-busy={switching}>
-        <ToggleSwitch checked={ball} label="悬浮球" onChange={toggleBall} />
-        <button class="surface-picker" popovertarget="surface-menu" title="设置悬浮球外观" aria-label="悬浮球外观">
-          悬浮球<Icon name="down" size={13} />
+        <ToggleSwitch checked={ball} label={msg("悬浮球")} onChange={toggleBall} />
+        <button class="surface-picker" popovertarget="surface-menu" title={msg("设置悬浮球外观")} aria-label={msg("悬浮球外观")}>
+          {msg("悬浮球")}<Icon name="down" size={13} />
         </button>
       </div>
-      <div bind:this={surfaceMenu} id="surface-menu" popover="auto" role="group" aria-label="悬浮球外观">
+      <div bind:this={surfaceMenu} id="surface-menu" popover="auto" role="group" aria-label={msg("悬浮球外观")}>
         {#each surfaces as option}
           <button aria-pressed={ballSurface === option.id} onclick={() => chooseSurface(option.id)}>
             <span class:glass={option.id === "glass"}></span>
@@ -468,7 +494,7 @@
     </div>
   </header>
 
-  <main bind:this={viewport} tabindex="-1" aria-label={pages[navIndex].title}>
+  <main bind:this={viewport} tabindex="-1" aria-label={msg(pages[navIndex].title)}>
     {#if snapshot}
       {#key selected}
         {#if page === "dashboard"}
@@ -481,9 +507,9 @@
       {/key}
     {:else if sampleError}
       <div class="loading" role="alert">
-        <strong>暂时无法读取本地会话</strong>
-        <p>{sampleError}</p>
-        <button onclick={() => refresh()}>重新读取</button>
+        <strong>{msg("暂时无法读取本地会话")}</strong>
+        <p>{localNotice(sampleError())}</p>
+        <button onclick={() => refresh()}>{msg("重新读取")}</button>
       </div>
     {/if}
   </main>
@@ -492,51 +518,51 @@
 
   <footer>
     {#if snapshot}
-      <span class="sample" class:failed={sampleError} title="仅从本机原生会话读取，显示最近一次采样时间">
-        <i></i>{sampleError ? "采样中断" : "本地采样"}<time>{fmtTime(snapshot.now)}</time>
+      <span class="sample" class:failed={!!sampleError} title={msg("仅从本机原生会话读取，显示最近一次采样时间")}>
+        <i></i>{sampleError ? msg("采样中断") : msg("本地采样")}<time>{fmtTime(snapshot.now)}</time>
       </span>
-      <button title="查看 Agent 速览" onclick={() => navigate("agents")}>
-        <Icon name="agents" size={15} />{snapshot.active_sessions.length} 个活跃会话
+      <button title={msg("查看 Agent 速览")} onclick={() => navigate("agents")}>
+        <Icon name="agents" size={15} />{msg("{0} 个活跃会话", snapshot.active_sessions.length)}
       </button>
-      <button title="查看请求明细" onclick={() => navigate("requests")}>
-        <Icon name="logs" size={14} />{fmtInt(snapshot.history_count)} 条记录
+      <button title={msg("查看请求明细")} onclick={() => navigate("requests")}>
+        <Icon name="logs" size={14} />{msg("{0} 条记录", fmtInt(snapshot.history_count))}
       </button>
       {#if !snapshot.backfill.done}
         {@const { total, remaining } = snapshot.backfill}
-        <span class="importing" title={"已读取 " + fmtInt(total - remaining) + " / " + fmtInt(total)}>
-          正在读取历史
+        <span class="importing" title={msg("已读取 ") + fmtInt(total - remaining) + " / " + fmtInt(total)}>
+          {msg("正在读取历史")}
           <progress max={total || 1} value={total ? total - remaining : undefined}></progress>
           {#if total}{Math.floor((total - remaining) * 100 / total)}%{/if}
         </span>
       {/if}
     {/if}
-    <button class="update" aria-haspopup="dialog" title="检查 Tide 更新" aria-label="检查更新" onclick={() => updates.open()}>
-      <Icon name="tray" size={14} /><span>检查更新</span>
+    <button class="update" aria-haspopup="dialog" title={msg("检查 Tide 更新")} aria-label={msg("检查更新")} onclick={() => updates.open()}>
+      <Icon name="tray" size={14} /><span>{msg("检查更新")}</span>
     </button>
     {#if warnings.length}
       <button class="warnings" popovertarget="sample-warnings">
-        {warnings.length} 条提示<Icon name="down" size={13} />
+        {msg("{0} 条提示", warnings.length)}<Icon name="down" size={13} />
       </button>
       <div bind:this={warningPanel} id="sample-warnings" popover="auto">
         <div class="warning-title">
-          采样与窗口提示
-          <button popovertarget="sample-warnings" popovertargetaction="hide" aria-label="关闭提示">
+          {msg("采样与窗口提示")}
+          <button popovertarget="sample-warnings" popovertargetaction="hide" aria-label={msg("关闭提示")}>
             <Icon name="close" size={15} />
           </button>
         </div>
-        <ul>{#each warnings as warning}<li>{warning}</li>{/each}</ul>
+        <ul>{#each warnings as warning}<li>{localNotice(warning)}</li>{/each}</ul>
       </div>
     {/if}
     {#if snapshot}
       {@const total = totalTokens(snapshot.totals.all)}
       <div class="totals">
         {#if snapshot.backfill.done}
-          <button class="rate" title="近 60 秒平均输出吞吐量，点击查看运行总览" onclick={() => navigate("live")}>
+          <button class="rate" title={msg("近 60 秒平均输出吞吐量，点击查看运行总览")} onclick={() => navigate("live")}>
             <Icon name="activity" size={15} />{snapshot.totals.throughput.toFixed(1)} tok/s
           </button>
         {/if}
-        <button class="history" title={fmtInt(total) + " Token，点击查看历史分析"} onclick={() => navigate("history")}>
-          {selected ? "所选累计" : "累计"} <b>{formatChineseNumber(total, { decimals: 2 })}</b> Token
+        <button class="history" title={fmtInt(total) + msg(" Token，点击查看历史分析")} onclick={() => navigate("history")}>
+          {selected ? msg("所选累计") : msg("累计")} <b>{formatCompact(total, { decimals: 2 })}</b>{msg(" Token")}
           <Icon name="right" size={14} />
         </button>
       </div>
@@ -626,6 +652,8 @@
   .currencies:has(button:last-child[aria-pressed="true"])::before { transform: translateX(100%); }
   .currencies button { position: relative; width: 36px; height: 22px; font-size: 11px; font-weight: 600; border-radius: 5px; }
   .currencies button[aria-pressed="true"] { color: var(--tide); background: transparent; }
+  .language { height: 28px; min-width: 45px; padding: 0 5px; gap: 4px; font-weight: 550; font-size: 11px; }
+  .language:hover { color: var(--tide); }
   .theme { width: 28px; height: 28px; }
   .ball { gap: 7px; border-left: 1px solid var(--border); padding-left: 12px; }
   .surface-picker { order: -1; gap: 3px; padding: 5px 4px; }

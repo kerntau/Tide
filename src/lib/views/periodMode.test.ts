@@ -7,7 +7,7 @@ const ZH = getMessages("zh-Hans");
 
 describe("period mode labels", () => {
   it("uses calendar-to-date labels including Today", () => {
-    expect(periodTabs(false, EN).map(t => t.label)).toEqual(["Usage", "Today", "WTD", "MTD", "YTD"]);
+    expect(periodTabs(false, EN).map(t => t.label)).toEqual(["Usage", "Today", "This week", "This month", "This year"]);
   });
   it("uses trailing labels without changing period identities", () => {
     expect(periodTabs(true, EN).map(t => t.label)).toEqual(["Usage", "Last 24h", "Last 7d", "Last month", "Last year"]);

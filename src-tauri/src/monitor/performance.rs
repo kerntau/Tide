@@ -122,39 +122,36 @@ pub(super) fn summarize(
     rows
 }
 
-pub(super) fn alerts(rows: &[Performance], kind: AgentKind) -> Vec<String> {
-    let mut alerts = Vec::new();
-    for row in rows.iter().filter(|row| row.agent == kind.id()) {
-        let model = if row.model.is_empty() {
-            "未知模型"
-        } else {
-            &row.model
-        };
-        let mut details = Vec::new();
-        for (count, label) in [
-            (row.errors, "异常"),
-            (row.limited, "限流"),
-            (row.retries, "重试"),
-            (row.timeouts, "超时"),
-        ] {
-            if count > 0 {
-                details.push(format!("{label} {count} 次"));
-            }
-        }
-        if row.cost_spike {
-            details.push("近 1 分钟估算费用达到 1 美元且至少为此前 9 分钟均值的 5 倍".to_owned());
-        }
-        if !details.is_empty() {
-            let source = row
-                .provider
-                .as_deref()
-                .map(|p| format!(" · {p}"))
-                .unwrap_or_default();
-            alerts.push(format!(
-                "{model}{source} · 近 10 分钟 {}",
-                details.join("，")
-            ));
-        }
-    }
-    alerts
+/// 保留事件类型和数量，由当前界面语言负责排版。单纯高延迟只出现在性能表中。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AgentAlert {
+    NoActivity,
+    Performance {
+        model: String,
+        provider: Option<String>,
+        errors: usize,
+        limited: usize,
+        retries: usize,
+        timeouts: usize,
+        cost_spike: bool,
+    },
+}
+
+pub(super) fn alerts(
+    rows: &[Performance],
+    kind: AgentKind,
+) -> impl Iterator<Item = AgentAlert> + '_ {
+    rows.iter()
+        .filter(move |row| row.agent == kind.id())
+        .filter(|row| row.errors + row.limited + row.retries + row.timeouts > 0 || row.cost_spike)
+        .map(|row| AgentAlert::Performance {
+            model: row.model.clone(),
+            provider: row.provider.clone(),
+            errors: row.errors,
+            limited: row.limited,
+            retries: row.retries,
+            timeouts: row.timeouts,
+            cost_spike: row.cost_spike,
+        })
 }

@@ -154,13 +154,15 @@ impl Request {
             return true;
         }
         let state = match self.activity {
-            Activity::Limited => "已限流",
-            Activity::Timeout => "超时",
-            Activity::Retry => "重试中",
-            Activity::Interrupted => "已中断",
-            Activity::Error => "出错",
-            _ if self.turn_summary => "轮次汇总",
-            _ => "已记录",
+            _ if self.turn_summary && self.failed() => "轮次异常 turn failed",
+            _ if self.turn_summary => "轮次汇总 turn total",
+            Activity::Limited => "已限流 rate limited",
+            Activity::Timeout => "超时 timeout",
+            Activity::Retry => "重试中 retrying",
+            Activity::Interrupted => "已中断 interrupted",
+            Activity::Error => "出错 error",
+            _ if self.failed() => "出错 error",
+            _ => "已记录 logged",
         };
         if [
             Some(self.agent.as_str()),
@@ -176,7 +178,6 @@ impl Request {
             self.effort.as_deref(),
             self.protocol.as_deref(),
             Some(state),
-            self.rate.map(|rate| rate.band_label()),
             hints.get(self.model_id()).map(String::as_str),
         ]
         .into_iter()
@@ -186,6 +187,12 @@ impl Request {
                 || (s.bytes().any(|b| b.is_ascii_uppercase() || !b.is_ascii())
                     && s.to_lowercase().contains(term))
         }) {
+            return true;
+        }
+        if self.rate.map_or_else(
+            || "未计价 unpriced".contains(term),
+            |rate| rate.matches_band(term),
+        ) {
             return true;
         }
         if self.status.is_some_and(|s| s.to_string().contains(term)) {
@@ -506,6 +513,28 @@ mod tests {
             ..Default::default()
         });
         history.index_visible(index);
+    }
+
+    #[test]
+    fn status_and_pricing_search_use_both_languages() {
+        let mut h = History::default();
+        append(&mut h, 1, "codex");
+        append(&mut h, 2, "codex");
+        h.rows[1].activity = Activity::Limited;
+        for (term, expected) in [
+            ("logged", 1),
+            ("已记录", 1),
+            ("已限流", 1),
+            ("Rate Limited", 1),
+            ("unpriced", 2),
+        ] {
+            let query = Query {
+                search: term.into(),
+                end: h.len(),
+                ..Default::default()
+            };
+            assert_eq!(h.query(query, 0, None).count, expected, "{term}");
+        }
     }
 
     #[test]

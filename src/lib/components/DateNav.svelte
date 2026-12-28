@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { msg } from "../i18n/desktop.js";
   import { tr } from "../i18n/index.js";
 
   interface Props {
@@ -30,7 +31,7 @@
     onclick={onReset}
     disabled={isAtPresent}
     aria-label={$tr.popover.currentPeriodAria}
-    title={isAtPresent ? periodLabel : "回到当前时段"}
+    title={isAtPresent ? periodLabel : msg("回到当前时段")}
   >{periodLabel}</button>
 
   <button

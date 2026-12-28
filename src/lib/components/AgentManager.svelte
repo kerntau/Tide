@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { msg } from "../i18n/desktop.js";
   import Icon from "../monitor/Icon.svelte";
   import Mark from "../monitor/Mark.svelte";
   import { fmtCompact, fmtInt, totalTokens, type AgentSnapshot } from "../monitor/types";
@@ -57,7 +58,7 @@
       await onApply(draft === null ? null : [...chosen]);
       dialog.close();
     } catch (cause) {
-      error = "保存失败，" + (cause instanceof Error ? cause.message : String(cause));
+      error = msg("保存失败，") + (cause instanceof Error ? cause.message : String(cause));
     } finally {
       saving = false;
     }
@@ -75,17 +76,17 @@
         disabled={saving}
         onchange={() => toggle(agent.id)}
       />
-      <Mark id={agent.id} name={agent.name} />
+      <Mark id={agent.id} size={20} />
       <span class="name">{agent.name}</span>
       <span class="status" class:running={agent.running}>
-        {agent.running ? "运行中" : "未运行"}
+        {agent.running ? msg("运行中") : msg("未运行")}
       </span>
-      <span class="tokens" title={agent.parser ? fmtInt(today) + " Token" : "仅识别进程"}>
+      <span class="tokens" title={agent.parser ? fmtInt(today) + msg(" Token") : msg("仅识别进程")}>
         {agent.parser ? fmtCompact(today) : "—"}
       </span>
     </label>
-    <button class="only" aria-label={"只选 " + agent.name} disabled={saving}
-      onclick={() => choose([agent.id])}>只选</button>
+    <button class="only" aria-label={msg("只选 ") + agent.name} disabled={saving}
+      onclick={() => choose([agent.id])}>{msg("只选")}</button>
   </div>
 {/snippet}
 
@@ -97,12 +98,12 @@
 >
   <header>
     <div class="heading">
-      <h2 id="agent-title">选择 Agent</h2>
-      <button class="close" aria-label="关闭" disabled={saving} onclick={() => dialog.close()}>
+      <h2 id="agent-title">{msg("选择 Agent")}</h2>
+      <button class="close" aria-label={msg("关闭")} disabled={saving} onclick={() => dialog.close()}>
         <Icon name="close" size={18} />
       </button>
     </div>
-    <p id="agent-note">所选范围同步到所有页面和悬浮球。隐藏后仍会采集，历史记录保留。</p>
+    <p id="agent-note">{msg("所选范围同步到所有页面和悬浮球。隐藏后仍会采集，历史记录保留。")}</p>
     <div class="actions">
       <button
         class="auto"
@@ -111,16 +112,16 @@
         onclick={() => choose(null)}
       >
         <Icon name={draft === null ? "check" : "refresh"} size={15} />
-        {draft === null ? "自动包含新识别的 Agent" : "恢复自动选择"}
+        {draft === null ? msg("自动包含新识别的 Agent") : msg("恢复自动选择")}
       </button>
       <button disabled={saving || !running.length} onclick={() => choose(running)}>
-        只选运行中 ({running.length})
+        {msg("只选运行中 (")}{running.length})
       </button>
     </div>
   </header>
 
   <div class="columns">
-    <span>Agent</span><span>状态</span><span>今日 Token</span>
+    <span>Agent</span><span>{msg("状态")}</span><span>{msg("今日 Token")}</span>
   </div>
   <div class="list" bind:this={list}>
     {#each available as agent (agent.id)}
@@ -130,26 +131,26 @@
       <details bind:open={expanded}>
         <summary>
           <Icon name={expanded ? "down" : "right"} size={15} />
-          暂无记录 ({others.length})
-          {#if extraCount}<span>已选 {extraCount} 个</span>{/if}
+          {msg("暂无记录 (")}{others.length})
+          {#if extraCount}<span>{msg("已选 {0} 个", extraCount)}</span>{/if}
         </summary>
         {#each others as agent (agent.id)}
           {@render row(agent)}
         {/each}
       </details>
     {:else if !agents.length}
-      <p class="empty">暂无可选择的 Agent</p>
+      <p class="empty">{msg("暂无可选择的 Agent")}</p>
     {/if}
   </div>
 
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   <footer>
     <p aria-live="polite" class:invalid={emptySelection}>
-      {chosen.length ? "已选 " + chosen.length + " 个 Agent" : emptySelection ? "请至少选择一个 Agent" : "等待识别 Agent"}
+      {chosen.length ? msg("已选 {0} 个 Agent", chosen.length) : emptySelection ? msg("请至少选择一个 Agent") : msg("等待识别 Agent")}
     </p>
-    <button disabled={saving} onclick={() => dialog.close()}>取消</button>
+    <button disabled={saving} onclick={() => dialog.close()}>{msg("取消")}</button>
     <button class="save" disabled={saving || emptySelection} onclick={save}>
-      {saving ? "正在保存…" : error ? "重试" : "保存"}
+      {saving ? msg("正在保存…") : error ? msg("重试") : msg("保存")}
     </button>
   </footer>
 </dialog>
@@ -227,8 +228,7 @@
     padding: 6px 0 6px 10px;
   }
   input { width: 15px; height: 15px; accent-color: var(--primary); }
-  label :global(.mark) { margin-left: 12px; width: 22px; height: 22px; }
-  label :global(.mark svg) { width: 21px; height: 21px; }
+  label :global(.mark) { margin-left: 12px; margin-right: 2px; }
   .name { padding: 0 6px 0 20px; font-weight: 500; }
   .status { gap: 6px; color: var(--t3); font-size: 12px; }
   .status::before { content: ""; height: 6px; width: 6px; border-radius: 50%; background: var(--scope-sub); }

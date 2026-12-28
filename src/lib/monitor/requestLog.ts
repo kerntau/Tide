@@ -1,3 +1,5 @@
+import { isEnglish } from "../i18n/language.js";
+import { localModelLabel, msg } from "../i18n/desktop.js";
 // 由 CC Switch 的 requestLogColumns.ts 适配。列顺序、固定列与个人偏好共用一个定义。
 import { formatRatio } from "../utils/tokenCount.js";
 import { type RequestRow, type Usage, activityLabels, totalTokens, fmtInt } from "./types";
@@ -88,7 +90,7 @@ export function setRequestLogColumn(
   return next;
 }
 
-export { formatChineseNumber } from "../utils/tokenCount.js";
+export { formatChineseNumber, formatCompact } from "../utils/tokenCount.js";
 
 /** CC Switch 的命中率口径，缓存写入也属于可缓存输入。 */
 export function hitRatio(usage: Pick<Usage, "input" | "cache_read" | "cache_write">) {
@@ -107,34 +109,35 @@ export function requestModel(row: RequestRow): string {
   return row.model || row.actual || row.sent || row.requested || "";
 }
 
-const tiers = { standard: "标准", long: "长上下文", peak: "高峰时段", off_peak: "空闲时段" };
-const services = { standard: "", fast: "快速", ultrafast: "超快速", batch: "批量", flex: "弹性" };
+const tiers = { standard: "标准", long: "长上下文", peak: "高峰时段", off_peak: "空闲时段" } as const;
+const services = { standard: "", fast: "快速", ultrafast: "超快速", batch: "批量", flex: "弹性" } as const;
 
 /** 使用后端已经匹配的档位，界面不再按模型名推算费率。 */
 export function priceBand(rate: RequestRow["rate"]) {
-  if (!rate) return "未计价";
+  if (!rate) return msg("未计价");
   const service = services[rate.service];
   const tier = rate.tier === "standard" && rate.threshold ? "短上下文" : tiers[rate.tier];
-  return service ? (tier === "标准" ? service : tier + " · " + service) : tier;
+  if (!service) return msg(tier);
+  return tier === "标准" ? msg(service) : msg(tier) + " · " + msg(service);
 }
 
 /** 说明当前档位采用的输入总量或时间规则。 */
 export function priceRule(rate: RequestRow["rate"], input: number, turn: boolean) {
   if (rate?.threshold) {
     const sign = rate.tier === "long" ? ">" : "≤";
-    return (turn ? "整轮输入" : "本次输入") + "（含缓存）" + fmtInt(input) + " " + sign + " " + fmtInt(rate.threshold) + " Token";
+    return (turn ? msg("整轮输入（含缓存）") : msg("本次输入（含缓存）")) + fmtInt(input) + " " + sign + " " + fmtInt(rate.threshold) + msg(" Token");
   }
   if (rate?.tier === "peak" || rate?.tier === "off_peak") {
-    return "按记录时间计价。北京时间周一至周五 09:00–12:00、14:00–18:00 为高峰，法定节假日除外。";
+    return msg("按记录时间计价。北京时间周一至周五 09:00–12:00、14:00–18:00 为高峰，法定节假日除外。");
   }
   return "";
 }
 
 /** 区分缺少单价与缺少确定档位所需的逐笔记录。 */
 export function priceIssue(issue: RequestRow["price_issue"]) {
-  if (issue === "turn_length") return "仅有整轮输入合计，无法判断每次请求是否超过长上下文阈值。";
-  if (issue === "service") return "该模型的服务档位暂无对应的官方单价。";
-  return "未匹配到官方单价，仅统计用量。";
+  if (issue === "turn_length") return msg("仅有整轮输入合计，无法判断每次请求是否超过长上下文阈值。");
+  if (issue === "service") return msg("该模型的服务档位暂无对应的官方单价。");
+  return msg("未匹配到官方单价，仅统计用量。");
 }
 
 /** 按原币列出互斥的计费项，长时写入是总写入的子集，推理已计入输出。 */
@@ -143,13 +146,13 @@ export function feeLines(row: RequestRow) {
   const { usage, rate } = row;
   const long = Math.min(row.long_write ?? 0, usage.cache_write);
   const openai = requestModel(row).startsWith("gpt-");
-  const shortName = rate.write === rate.long_write ? "缓存写入" : openai ? "写入 30 分钟" : "写入 5 分钟";
+  const shortName = rate.write === rate.long_write ? msg("缓存写入") : openai ? msg("写入 30 分钟") : msg("写入 5 分钟");
   return [
-    { name: "新输入", count: usage.input, price: rate.input },
-    { name: "缓存读取", count: usage.cache_read, price: rate.read },
+    { name: msg("新输入"), count: usage.input, price: rate.input },
+    { name: msg("缓存读取"), count: usage.cache_read, price: rate.read },
     { name: shortName, count: usage.cache_write - long, price: rate.write },
-    { name: openai ? "写入 12 小时" : "写入 1 小时", count: long, price: rate.long_write },
-    { name: "输出", count: usage.output, price: rate.output },
+    { name: openai ? msg("写入 12 小时") : msg("写入 1 小时"), count: long, price: rate.long_write },
+    { name: msg("输出"), count: usage.output, price: rate.output },
   ].filter((line) => line.count > 0);
 }
 
@@ -161,6 +164,7 @@ export function displayModel(row: RequestRow) {
 
 /** 显示反重力记录的 API 供应商，保留原始标识用于筛选。 */
 export function providerName(id: string | null) {
+  if (id === "未知供应商") return msg(id);
   if (id === "google-gemini") return "Google Gemini";
   if (id === "anthropic-vertex") return "Anthropic · Vertex AI";
   return id;
@@ -169,7 +173,12 @@ export function providerName(id: string | null) {
 /** 同名模型只列一次，保留请求、转发和实际返回的差异。 */
 export function modelRoute(row: RequestRow) {
   const labels = new Map<string, string[]>();
-  for (const [stage, value] of [["请求", row.requested], ["发送", row.sent], ["实际", row.actual]]) {
+  const en = isEnglish();
+  for (const [stage, value] of [
+    [en ? "Requested" : "请求", row.requested],
+    [en ? "Sent" : "发送", row.sent],
+    [en ? "Actual" : "实际", row.actual],
+  ]) {
     if (!stage || !value) continue;
     const stages = labels.get(value) ?? [];
     stages.push(stage);
@@ -178,7 +187,7 @@ export function modelRoute(row: RequestRow) {
   if (!labels.size && row.model) labels.set(row.model, []);
   return Array.from(labels, ([model, stages]) => ({
     model,
-    label: stages.length === 3 || !stages.length ? "模型" : stages.join("、") + "模型",
+    label: stages.length === 3 || !stages.length ? msg("模型") : en ? stages.join(" / ") + " model" : stages.join("、") + "模型",
   }));
 }
 
@@ -244,14 +253,14 @@ export function failed(row: RequestRow) {
 
 /** 区分本地用量记录与服务返回的状态码。 */
 export function statusText(row: RequestRow) {
-  if (row.turn_summary) return failed(row) ? "轮次异常" : "轮次汇总";
+  if (row.turn_summary) return failed(row) ? msg("轮次异常") : msg("轮次汇总");
   if (row.status != null) return String(row.status);
-  return failed(row) ? activityLabels[row.activity] : "已记录";
+  return failed(row) ? msg(activityLabels[row.activity]) : msg("已记录");
 }
 
 /** 保留原始名称作为搜索和悬停依据。 */
 export function modelName(model: string | null) {
   if (!model) return "—";
-  return model.replace(/^([^/]+\/)?gpt-([0-9.]+)-(astra|sol|terra|luna)(?=$| · )/i,
+  return localModelLabel(model).replace(/^([^/]+\/)?gpt-([0-9.]+)-(astra|sol|terra|luna)(?=$| · )/i,
     (_, _source, version, family) => "GPT-" + version + " " + family[0].toUpperCase() + family.slice(1));
 }

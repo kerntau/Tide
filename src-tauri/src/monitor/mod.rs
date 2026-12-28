@@ -133,7 +133,7 @@ pub struct AgentSnapshot {
     pub hour: Usage,
     pub all: Usage,
     pub models: Vec<ModelUsage>,
-    pub alerts: Vec<String>,
+    pub alerts: Vec<performance::AgentAlert>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1417,7 +1417,7 @@ impl Monitor {
                     .all(|p| p.started_at > 0 && now - p.started_at as i64 > ALERT_WINDOW_SECS)
                 && last_activity.is_none_or(|at| now - at > ALERT_WINDOW_SECS)
             {
-                alerts.push("进程在运行，近 10 分钟未观察到会话活动".to_string());
+                alerts.push(performance::AgentAlert::NoActivity);
             }
             alerts.extend(performance::alerts(&performance, kind));
             let mut groups = ModelGroups::new();
@@ -2148,6 +2148,7 @@ mod tests {
         monitor.apply_event(desktop, now + 2);
         let ball = monitor.ball_at(now + 2);
         assert_eq!(ball.agent, Some("claude-desktop"));
+        assert_eq!(ball.active_agents, ["claude-desktop", "codex"]);
         assert_eq!(ball.session, None);
         assert_eq!(ball.context_rate, None);
         assert_eq!(ball.cache_hit_rate, None);
@@ -2199,7 +2200,9 @@ mod tests {
         assert_eq!(end.totals.throughput, 0.0);
         assert!(end.performance.iter().all(|p| p.throughput == 0.0));
         assert_eq!(end.history_count, 3);
-        assert!(monitor.ball_at(now + ACTIVE_SECS).agent.is_none());
+        let idle = monitor.ball_at(now + ACTIVE_SECS);
+        assert!(idle.agent.is_none());
+        assert!(idle.active_agents.is_empty());
     }
 
     #[test]
@@ -2345,6 +2348,7 @@ mod tests {
             .unwrap();
         let hidden = monitor.ball_update(now, true).unwrap();
         assert_eq!(hidden.agent, None);
+        assert!(hidden.active_agents.is_empty());
         assert_eq!(hidden.session, None);
         assert_eq!(hidden.today_tokens, 0);
         assert_eq!(hidden.throughput, 0.0);
@@ -2504,10 +2508,16 @@ mod tests {
             .iter()
             .find(|a| a.id == "claude-code")
             .unwrap();
-        assert!(claude.alerts.iter().any(|a| a.contains("异常")));
+        assert!(claude
+            .alerts
+            .iter()
+            .any(|a| matches!(a, performance::AgentAlert::Performance { errors: 1.., .. })));
         let pi = snapshot.agents.iter().find(|a| a.id == "pi").unwrap();
-        assert!(pi.alerts.iter().any(|a| a.contains("异常")));
-        assert!(!pi.alerts.iter().any(|a| a.contains("高延迟")));
+        assert!(pi
+            .alerts
+            .iter()
+            .any(|a| matches!(a, performance::AgentAlert::Performance { errors: 1.., .. })));
+        assert_eq!(pi.alerts.len(), 1);
         assert!(snapshot
             .performance
             .iter()

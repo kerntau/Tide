@@ -1,5 +1,8 @@
 <script lang="ts">
+  import { msg } from "../i18n/desktop.js";
   import { agentName, fmtInt, fmtCompact, fmtCost, totalTokens, type AgentSnapshot, type Currency, type Snapshot } from "./types";
+  import { isEnglish, intlLocale } from "../i18n/language.js";
+  import Mark from "./Mark.svelte";
   import ChartTooltip from "../components/ChartTooltip.svelte";
 
   let { snapshot, agents, currency, selected = $bindable(), period = $bindable(), openHistory }: {
@@ -16,12 +19,14 @@
     cost: number | null; lead: string; max: number; sources: number;
   };
   const blank: Day = { tokens: 0, records: 0, sessions: 0, cost: null, lead: "", max: 0, sources: 0 };
-  const weekdays = ["一", "二", "三", "四", "五", "六", "日"];
+  const weekdays = $derived(isEnglish()
+    ? ["M", "T", "W", "T", "F", "S", "S"] : ["一", "二", "三", "四", "五", "六", "日"]);
+  const monthFormat = $derived(new Intl.DateTimeFormat(intlLocale(), { month: "short", timeZone: "UTC" }));
   const dayMs = 86400000;
   let hovered = $state("");
   let keyboardDay = $state("");
   let weeks = $derived(period === "recent" ? 13 : period === "half" ? 26 : 0);
-  let periodName = $derived(weeks ? "近 " + weeks + " 周" : period + " 年");
+  let periodName = $derived(weeks ? msg("近 {0} 周", weeks) : msg("{0} 年", period));
   let today = $derived(new Date(snapshot.now * 1000).toLocaleDateString("sv-SE"));
   let years = $derived([...new Set([today, ...snapshot.daily.map(d => d.day)].map(d => d.slice(0, 4)))].sort().reverse());
   let days = $derived.by(() => {
@@ -60,7 +65,7 @@
       const outside = (!recent && stamp < first) || day > today;
       if ((day.endsWith("-01") || (recent && !index)) && week < columns) {
         if (months.length && week - months[months.length - 1].week < 2) months.pop();
-        months.push({ week, label: Number(day.slice(5, 7)) + "月" });
+        months.push({ week, label: monthFormat.format(stamp) });
       }
       cells.push({ day, week, row: index % 7 + 2, outside });
     }
@@ -84,7 +89,7 @@
 
   function description(day: string) {
     const stats = days.get(day) ?? blank;
-    return day + " · " + fmtInt(stats.tokens) + " Token · " + stats.sessions + " 个会话 · " + fmtInt(stats.records) + " 条用量记录";
+    return day + " · " + fmtInt(stats.tokens) + msg(" Token") + " · " + msg("{0} 个会话", stats.sessions) + " · " + msg("{0} 条记录", fmtInt(stats.records));
   }
 
   function move(event: KeyboardEvent, index: number) {
@@ -100,31 +105,31 @@
   }
 </script>
 
-<section class="panel heatmap" data-agent={selected} aria-label="用量热力图">
+<section class="panel heatmap" data-agent={selected} aria-label={msg("用量热力图")}>
   <div class="panel-head">
-    <h2>用量热力图</h2>
+    <h2>{msg("用量热力图")}</h2>
     <div class="filters">
-      <select bind:value={selected} aria-label="按 Agent 筛选用量" onchange={() => { hovered = ""; keyboardDay = ""; }}>
-        <option value="">全部 Agent</option>
+      <select bind:value={selected} aria-label={msg("按 Agent 筛选用量")} onchange={() => { hovered = ""; keyboardDay = ""; }}>
+        <option value="">{msg("全部 Agent")}</option>
         {#each agents as agent}<option value={agent.id}>{agent.name}</option>{/each}
       </select>
-      <select bind:value={period} aria-label="热力图时间范围" onchange={() => { hovered = ""; keyboardDay = ""; }}>
-        <option value="recent">近 13 周</option>
-        <option value="half">近 26 周</option>
-        {#each years as year}<option value={year}>{year} 年</option>{/each}
+      <select bind:value={period} aria-label={msg("热力图时间范围")} onchange={() => { hovered = ""; keyboardDay = ""; }}>
+        <option value="recent">{msg("近 13 周")}</option>
+        <option value="half">{msg("近 26 周")}</option>
+        {#each years as year}<option value={year}>{msg("{0} 年", year)}</option>{/each}
       </select>
-      <button class="session-link" onclick={() => openHistory('')}>全部历史 →</button>
+      <button class="session-link" onclick={() => openHistory('')}>{msg("全部历史 →")}</button>
     </div>
   </div>
   <div class="body">
     <div class="stats">
-      <span>{periodName}用量</span>
+      <span>{msg("{0}用量", periodName)}</span>
       <strong>{fmtCompact(periodTotal)}</strong>
-      <small>{fmtInt(periodTotal)} Token</small>
+      <small>{fmtInt(periodTotal)}{msg(" Token")}</small>
       <dl>
-        <dt>活跃天数</dt><dd>{active.length} 天</dd>
-        <dt>活跃日均</dt><dd>{active.length ? fmtCompact(periodTotal / active.length) : "—"}</dd>
-        <dt>单日峰值</dt><dd title={peakDay ? peakDay + ' · ' + fmtInt(peak) + ' Token' : undefined}>{peakDay ? fmtCompact(peak) : "—"}</dd>
+        <dt>{msg("活跃天数")}</dt><dd>{msg("{0} 天", active.length)}</dd>
+        <dt>{msg("活跃日均")}</dt><dd>{active.length ? fmtCompact(periodTotal / active.length) : "—"}</dd>
+        <dt>{msg("单日峰值")}</dt><dd title={peakDay ? peakDay + ' · ' + fmtInt(peak) + msg(" Token") : undefined}>{peakDay ? fmtCompact(peak) : "—"}</dd>
       </dl>
     </div>
     <div class="chart">
@@ -153,11 +158,11 @@
       <ChartTooltip width={204}>
         {#if hovered && focus.records}
           <div class="tip">
-            <b>{hovered}</b><strong>{fmtCompact(focus.tokens)} Token</strong>
-            <span>{fmtInt(focus.records)} 条记录 · {focus.sessions} 个会话</span>
-            {#if focus.cost != null}<span>估算费用 <b>{fmtCost(focus.cost, currency)}</b></span>{/if}
+            <b>{hovered}</b><strong>{fmtCompact(focus.tokens)}{msg(" Token")}</strong>
+            <span>{msg("{0} 条记录", fmtInt(focus.records))} · {msg("{0} 个会话", focus.sessions)}</span>
+            {#if focus.cost != null}<span>{msg("估算费用")} <b>{fmtCost(focus.cost, currency)}</b></span>{/if}
             {#if !selected && focus.lead}
-              <span>{focus.sources > 1 ? "用量最高" : "来源"} <b>{agentName(focus.lead)}</b></span>
+              <span>{focus.sources > 1 ? msg("用量最高") : msg("Agent")} <b class="lead"><Mark id={focus.lead} size={14} />{agentName(focus.lead)}</b></span>
             {/if}
           </div>
         {/if}
@@ -165,10 +170,10 @@
       <footer>
         {#if focusDay}
           <button class="detail" disabled={!focus.records} onclick={() => openHistory(focusDay)}>
-            <b>{focusDay === peakDay ? '峰值日 · ' : ''}{focusDay}</b>　{fmtInt(focus.tokens)} Token · {focus.sessions} 个会话 · {fmtInt(focus.records)} 条用量记录{focus.records ? ' →' : ''}
+            <b>{focusDay === peakDay ? msg("峰值日 · ") : ''}{focusDay}</b>　{fmtInt(focus.tokens)}{msg(" Token")} · {msg("{0} 个会话", focus.sessions)} · {msg("{0} 条记录", fmtInt(focus.records))}{focus.records ? ' →' : ''}
           </button>
-        {:else}<span>{snapshot.backfill.done ? '此范围内暂无用量' : '正在读取历史用量…'}</span>{/if}
-        <div class="legend">少 {#each [0, 1, 2, 3, 4, 5] as i}<i class={'l' + i}></i>{/each} 多</div>
+        {:else}<span>{snapshot.backfill.done ? msg("此范围内暂无用量") : msg("正在读取历史用量…")}</span>{/if}
+        <div class="legend">{msg("少")} {#each [0, 1, 2, 3, 4, 5] as i}<i class={'l' + i}></i>{/each} {msg("多")}</div>
       </footer>
     </div>
   </div>
@@ -193,6 +198,7 @@
   .chart { min-width: 0; position: relative; }
   .tip { display: grid; gap: 3px; }
   .tip span { display: flex; justify-content: space-between; }
+  .tip .lead { display: inline-flex; gap: 5px; align-items: center; }
   .tip strong { font-size: 17px; margin: 0; letter-spacing: -.02em; }
   .viewport { overflow-x: auto; padding: 3px; scrollbar-width: thin }
   .grid {

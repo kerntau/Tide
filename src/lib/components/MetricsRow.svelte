@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { msg } from "../i18n/desktop.js";
   import { formatCost } from "../utils/format.js";
   import { settings } from "../stores/settings.js";
-  import { formatChineseNumber, hitRate } from "../monitor/requestLog";
+  import { formatCompact, hitRate } from "../monitor/requestLog";
   import Icon from "../monitor/Icon.svelte";
   import { fmtCompact } from "../monitor/types";
   import { tr } from "../i18n/index.js";
@@ -100,7 +101,7 @@
   }
 
   function shortCount(n: number): string {
-    return formatChineseNumber(Math.round(n));
+    return formatCompact(Math.round(n));
   }
   function lineCount(n: number): string {
     return n < 10_000 ? formatCount(n) : shortCount(n);
@@ -113,11 +114,11 @@
 
 <div class="met">
   <div class="met-top">
-    <div class="m" class:alert={overBudget} class:live={isLive} title="仅按模型官方单价估算已计价的用量，不含订阅或渠道优惠">
+    <div class="m" class:alert={overBudget} class:live={isLive} title={msg("仅按模型官方单价估算已计价的用量，不含订阅或渠道优惠")}>
       <div class="m-v">{missingCost ? "—" : formatCost(data.total_cost)}</div>
       <div class="m-l">
         <span class="symbol"><Icon name="coins" size={14} /></span>
-        {#if isLive}<span class="live-dot"></span>{/if}{overBudget ? $tr.metrics.overBudget : "官方价估算"}
+        {#if isLive}<span class="live-dot"></span>{/if}{overBudget ? $tr.metrics.overBudget : msg("官方价估算")}
         {#if cs && isLive && burnRate > 0}<span class="m-rate" title={$tr.metrics.burnRateTitle}>{formatCost(burnRate)}{$tr.metrics.perHour}</span>{/if}
       </div>
       {#if showDetails}
@@ -129,11 +130,11 @@
           </div>
         {:else if unpriced}
           <div class="m-d">
-            {#if missingCost}暂无官方单价
+            {#if missingCost}{msg("暂无官方单价")}
             {:else if coverage != null && data.unpriced_tokens}
-              <span>已计价 <b>{coverage > 99.9 ? ">99.9" : coverage < 0.1 ? "<0.1" : coverage.toFixed(1)}%</b></span>
-              <span class="m-d-end" title={formatCount(data.unpriced_tokens)}>{fmtCompact(data.unpriced_tokens)} 未计价</span>
-            {:else}部分用量未计价{/if}
+              <span>{msg("已计价")} <b>{coverage > 99.9 ? ">99.9" : coverage < 0.1 ? "<0.1" : coverage.toFixed(1)}%</b></span>
+              <span class="m-d-end" title={formatCount(data.unpriced_tokens)}>{fmtCompact(data.unpriced_tokens)} {msg("未计价")}</span>
+            {:else}{msg("部分用量未计价")}{/if}
           </div>
         {:else if isLive && data.active_block}
           <!-- No edit counts (Cursor, Kimi and Gemini never log them; quiet hours for the
@@ -153,7 +154,7 @@
 
     <div class="m volume">
       <div class="m-v" title={formatCount(data.total_tokens)}>{fmtCompact(data.total_tokens)}</div>
-      <div class="m-l"><span class="symbol"><Icon name="bolt" size={14} /></span>Token 总量</div>
+      <div class="m-l"><span class="symbol"><Icon name="bolt" size={14} /></span>{msg("Token 总量")}</div>
       {#if showDetails}
         <div class="m-d">
           <span class="m-d-i" title={$tr.metrics.inputTokensTitle(formatCount(data.input_tokens))}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v9m-4-4 4 4 4-4M3 14h10" /></svg><b>{inLabel}</b></span>
@@ -165,22 +166,22 @@
 
     <div class="m">
       <div class="m-v">{cacheRate}</div>
-      <div class="m-l" title="缓存读取量占全部输入的比例，含缓存写入"><span class="symbol"><Icon name="models" size={14} /></span>缓存命中率</div>
+      <div class="m-l" title={msg("缓存读取量占全部输入的比例，含缓存写入")}><span class="symbol"><Icon name="models" size={14} /></span>{msg("缓存命中率")}</div>
       {#if showDetails}
         <div class="m-d">
-          <span title={formatCount(data.cache_read_tokens)}>读取 <b>{shortCount(data.cache_read_tokens)}</b></span>
-          <span class="m-d-end" title={formatCount(cacheWrites)}>写入 <b>{shortCount(cacheWrites)}</b></span>
+          <span title={formatCount(data.cache_read_tokens)}>{msg("读取")} <b>{shortCount(data.cache_read_tokens)}</b></span>
+          <span class="m-d-end" title={formatCount(cacheWrites)}>{msg("写入")} <b>{shortCount(cacheWrites)}</b></span>
         </div>
       {/if}
     </div>
 
     <div class="m">
       <div class="m-v">{formatCount(data.session_count)}</div>
-      <div class="m-l"><span class="symbol"><Icon name="chat" size={14} /></span>会话数</div>
+      <div class="m-l"><span class="symbol"><Icon name="chat" size={14} /></span>{msg("会话数")}</div>
       {#if showDetails}
         <div class="m-d">
-          <span><span class="session-label">每会话</span>平均</span>
-          <span class="m-d-end avg"><b>{data.session_count ? shortCount(data.total_tokens / data.session_count) : "—"}</b> Token</span>
+          <span>{msg("平均")}<span class="session-label">{msg("每会话")}</span></span>
+          <span class="m-d-end avg"><b>{data.session_count ? shortCount(data.total_tokens / data.session_count) : "—"}</b>{msg(" Token")}</span>
         </div>
       {/if}
     </div>

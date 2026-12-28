@@ -1,7 +1,10 @@
+import { initLanguage } from "./lib/i18n/language.js";
 import "./tide.css";
 import FloatBall from "./lib/components/float-ball/FloatBall.svelte";
 import { mount } from "svelte";
 import { invoke } from "@tauri-apps/api/core";
+
+initLanguage();
 
 const highContrast = window.matchMedia("(forced-colors: active)");
 const reducedTransparency = window.matchMedia("(prefers-reduced-transparency: reduce)");

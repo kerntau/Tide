@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { msg } from "../i18n/desktop.js";
   import ChartTooltip from "../components/ChartTooltip.svelte";
   import { liveSeries } from "./agentOverview";
   import { fmtTime, fmtInt, fmtPercent, type UsageSample } from "./types";
@@ -47,7 +48,7 @@
   let hasData = $derived(points.some(p => p.speed || p.hit != null));
   let tickFractions = $derived(width < 422 ? [0, .5, 1] : [0, .25, .5, .75, 1]);
   let ticks = $derived(tickFractions.map(n => points[Math.round(n * (points.length - 1))]));
-  const scope = $derived(stream == null ? "全部会话" : "当前会话");
+  const scope = $derived(stream == null ? msg("全部会话") : msg("当前会话"));
 
   function pointAt(event: MouseEvent) {
     const { left: offset } = (event.currentTarget as HTMLElement).getBoundingClientRect();
@@ -75,12 +76,12 @@
 
 <div class="trend" bind:clientWidth={width}>
   <div class="legend">
-    <span>输出吞吐量 <small>tok/s</small></span><span class="hit">缓存命中率</span>
-    <small>{scope} · 每 {buckets[0].step} 秒</small>
+    <span>{msg("输出吞吐量")} <small>tok/s</small></span><span class="hit">{msg("缓存命中率")}</span>
+    <small>{scope} · {msg("每 {0} 秒", buckets[0].step)}</small>
   </div>
   <div class="plot" bind:clientHeight={height}>
   <svg viewBox={'0 0 ' + Math.max(width, 274) + ' ' + height} role="img"
-    aria-label={'近 ' + minutes + ' 分钟吞吐量与缓存命中率'}>
+    aria-label={msg("近 {0} 分钟吞吐量与缓存命中率", minutes)}>
     {#if hasData}
       {#each grid as { fraction, y }}
         <line x1={left} x2={right} y1={y} y2={y} class="grid" />
@@ -110,12 +111,12 @@
         {/if}
       {/if}
     {:else}
-      <text x={(left + right) / 2} y={height / 2} text-anchor="middle">这段时间暂无用量</text>
+      <text x={(left + right) / 2} y={height / 2} text-anchor="middle">{msg("这段时间暂无用量")}</text>
     {/if}
   </svg>
   {#if hasData}
     <button class="inspect" class:available={current && (current.output || current.hit != null)}
-      aria-label={current ? scope + " " + fmtTime(current.end) + " 输出 " + current.output + " Token，查看请求" : "选择时段并查看请求"}
+      aria-label={current ? scope + " " + fmtTime(current.end) + msg(" 输出 ") + current.output + msg(" Token，查看请求") : msg("选择时段并查看请求")}
       aria-keyshortcuts="ArrowLeft ArrowRight Home End Enter"
       onpointermove={event => hover = pointAt(event)} onpointerleave={() => hover = null}
       onfocus={() => hover ??= points.findLastIndex(point => point.output || point.hit != null)}
@@ -125,10 +126,10 @@
     {#if current && hasData}
       <div class="tip">
         {fmtTime(current.end - current.step + 1)} – {fmtTime(current.end)}
-        <div>输出 <b>{fmtInt(current.output)} Token</b></div>
-        <div>吞吐量 <b>{current.speed.toFixed(1)} tok/s</b></div>
-        <div>缓存命中 <b>{fmtPercent(current.hit)}</b></div>
-        {#if current.output || current.hit != null}<p>查看时段请求 →</p>{/if}
+        <div>{msg("输出")} <b>{fmtInt(current.output)}{msg(" Token")}</b></div>
+        <div>{msg("吞吐量")} <b>{current.speed.toFixed(1)} tok/s</b></div>
+        <div>{msg("缓存命中")} <b>{fmtPercent(current.hit)}</b></div>
+        {#if current.output || current.hit != null}<p>{msg("查看时段请求 →")}</p>{/if}
       </div>
     {/if}
   </ChartTooltip>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { msg } from "../i18n/desktop.js";
   import { MediaQuery } from "svelte/reactivity";
   import { cubicInOut } from "svelte/easing";
   import { fade } from "svelte/transition";
@@ -31,10 +32,10 @@
   </div>
   <div class="identity">
     <div class="brand"><img src={icon} alt="" width="60" height="60" />Tide</div>
-    <div class="tagline">看清每个 Agent 的用量与费用</div>
+    <div class="tagline">{msg("看清每个 Agent 的用量与费用")}</div>
     <div class="caption">
       <span class="flow" aria-hidden="true"></span>
-      正在整理本地会话
+      {msg("正在整理本地会话")}
     </div>
   </div>
 </div>

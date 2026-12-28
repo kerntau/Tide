@@ -1,3 +1,6 @@
+import { isEnglish } from "../i18n/language.js";
+import { formatPriceAmount } from "../utils/tokenCount.js";
+
 import CNY_RATE from "../../../src-tauri/src/monitor/cnyRate.json";
 
 export type Usage = {
@@ -57,11 +60,11 @@ export const activityLabels = {
   active: "有活动", working: "处理中", tool: "工具调用", waiting: "等待确认",
   completed: "本轮完成", interrupted: "已中断", retry: "重试中", limited: "已限流",
   timeout: "超时", error: "出错", quiet: "长时间无更新", idle: "空闲",
-};
+} as const;
 
 /** 时间区间以本地日志的计入时间为准，起始秒包含在内，截止秒不包含。 */
 export type RequestWindow = {
-  label?: string;
+  bucket?: string;
   since: number;
   until: number;
   agent: string;
@@ -77,6 +80,12 @@ export type UsageSample = {
   input_total: number;
   cache_read: number;
 };
+
+/** 只传报警事实，切换语言不需要重新采样。 */
+export type AgentAlert =
+  | { kind: "no_activity" }
+  | ({ kind: "performance" } & Pick<PerformanceRow,
+      "model" | "provider" | "errors" | "retries" | "limited" | "timeouts" | "cost_spike">);
 
 export type AgentSnapshot = {
   minute: Usage;
@@ -96,7 +105,7 @@ export type AgentSnapshot = {
   hour: Usage;
   all: Usage;
   models: ModelUsage[];
-  alerts: string[];
+  alerts: AgentAlert[];
 };
 
 export type SessionSnapshot = {
@@ -275,7 +284,7 @@ export function fmtCost(cost: number | null, currency: Currency): string {
   const amount = currency === "CNY" ? cost * CNY_RATE : cost;
   const symbol = currency === "CNY" ? "¥" : "$";
   if (amount > 0 && amount < 0.000005) return "<" + symbol + "0.00001";
-  return symbol + amount.toFixed(amount > 0 && amount < 0.001 ? 5 : amount > 0 && amount < 1 ? 3 : 2);
+  return symbol + formatPriceAmount(amount, amount > 0 && amount < 0.001 ? 5 : amount > 0 && amount < 1 ? 3 : 2);
 }
 
 /** 将 0 至 1 的比例换算为百分比。 */
@@ -284,7 +293,13 @@ export { formatRatio as fmtPercent } from "../utils/tokenCount.js";
 /** 以采样时间为基准展示距离上次活动的时长。 */
 export function fmtAgo(ts: number, now: number): string {
   const seconds = Math.max(0, now - ts);
-  if (seconds < 1) return "刚刚";
+  if (seconds < 1) return isEnglish() ? "Just now" : "刚刚";
+  if (isEnglish()) {
+    if (seconds < 60) return seconds + "s ago";
+    if (seconds < 3600) return Math.floor(seconds / 60) + "m ago";
+    if (seconds < 86400) return Math.floor(seconds / 3600) + "h ago";
+    return Math.floor(seconds / 86400) + "d ago";
+  }
   if (seconds < 60) return `${seconds} 秒前`;
   if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟前`;
   if (seconds < 86400) return `${Math.floor(seconds / 3600)} 小时前`;
@@ -308,6 +323,11 @@ export function fmtLatency(ms: number | null): string {
 
 /** 将运行时长按秒、分或小时显示。 */
 export function fmtDuration(seconds: number): string {
+  if (isEnglish()) {
+    if (seconds < 60) return Math.max(0, seconds) + "s";
+    if (seconds < 3600) return Math.floor(seconds / 60) + "m " + seconds % 60 + "s";
+    return Math.floor(seconds / 3600) + "h " + Math.floor(seconds % 3600 / 60) + "m";
+  }
   if (seconds < 60) return Math.max(0, seconds) + " 秒";
   if (seconds < 3600) return Math.floor(seconds / 60) + " 分 " + seconds % 60 + " 秒";
   return Math.floor(seconds / 3600) + " 小时 " + Math.floor(seconds % 3600 / 60) + " 分";

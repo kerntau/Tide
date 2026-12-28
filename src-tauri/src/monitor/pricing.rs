@@ -75,15 +75,24 @@ impl Rate {
         )
     }
 
-    /// 对应请求明细的中文搜索词。
-    pub(super) fn band_label(self) -> &'static str {
-        match self.tier {
-            Tier::Long => "长上下文",
-            Tier::Peak => "高峰时段",
-            Tier::OffPeak => "空闲时段",
-            Tier::Standard if self.threshold.is_some() => "短上下文",
-            Tier::Standard => "标准",
-        }
+    /// 搜索沿用原始计费档位，避免切换语言改变结果或将高峰误匹配为空闲时段。
+    pub(super) fn matches_band(self, term: &str) -> bool {
+        let tier = match self.tier {
+            Tier::Long => "长上下文 long context",
+            Tier::Peak => "高峰时段 peak",
+            Tier::OffPeak if term == "peak" => return false,
+            Tier::OffPeak => "空闲时段 off-peak",
+            Tier::Standard if self.threshold.is_some() => "短上下文 short context",
+            Tier::Standard => "标准 standard",
+        };
+        let service = match self.service {
+            Service::Fast => "快速 fast",
+            Service::Ultrafast => "超快速 ultra-fast ultrafast",
+            Service::Batch => "批量 batch",
+            Service::Flex => "弹性 flex",
+            Service::Standard | Service::Unknown => "",
+        };
+        tier.contains(term) || service.contains(term)
     }
 
     fn base(input: f64, output: f64, read: f64) -> Self {

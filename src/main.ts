@@ -1,8 +1,11 @@
+import { initLanguage } from "./lib/i18n/language.js";
 import "./tide.css";
 import App from "./App.svelte";
 import { mount } from "svelte";
 import "./app.css";
 import { detectPlatform } from "./lib/utils/platform.js";
+
+initLanguage();
 
 // Platform-specific chrome (macOS window rim, arrow cursor, focus ring) keys off this.
 document.documentElement.dataset.platform = detectPlatform();

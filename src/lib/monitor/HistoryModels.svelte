@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { localModelLabel, msg } from "../i18n/desktop.js";
   import Mark from "./Mark.svelte";
   import Icon from "./Icon.svelte";
   import { modelColor } from "../utils/format";
@@ -19,12 +20,12 @@
     range: Range;
   } = $props();
 
-  const ranges = [["hour", "近 1 小时"], ["today", "今日"], ["all", "全部"]] as const;
-  const columns = [
-    ["total", "总 Token"], ["messages", "记录数"], ["input", "新输入"], ["output", "输出"],
-    ["cache_read", "缓存读取"], ["cache_write", "缓存写入"], ["reasoning", "推理"],
-    ["hit", "命中率"], ["cost", "估算费用"],
-  ] as const;
+  const ranges = $derived([["hour", msg("近 1 小时")], ["today", msg("今日")], ["all", msg("全部")]] as const);
+  const columns = $derived([
+    ["total", msg("总 Token")], ["messages", msg("记录数")], ["input", msg("新输入")], ["output", msg("输出")],
+    ["cache_read", msg("缓存读取")], ["cache_write", msg("缓存写入")], ["reasoning", msg("推理")],
+    ["hit", msg("命中率")], ["cost", msg("估算费用")],
+  ] as const);
   type Metric = (typeof columns)[number][0];
   let sort = $state<Metric>("total");
   let ascending = $state(false);
@@ -91,21 +92,21 @@
 <section class="panel history-models">
   <div class="panel-head">
     <div class="heading">
-      <h2>模型用量</h2>
-      <span>{models.length} {splitProviders ? "个分组" : "个模型"} · {fmtCompact(total)} Token</span>
+      <h2>{msg("模型用量")}</h2>
+      <span>{splitProviders ? msg("{0} 个分组", models.length) : msg("{0} 个模型", models.length)} · {fmtCompact(total)}{msg(" Token")}</span>
     </div>
     <div class="controls">
       <label>
         <Icon name="search" size={14} />
-        <input type="search" placeholder={splitProviders ? "模型或供应商" : "搜索模型"} aria-label="搜索历史模型"
+        <input type="search" placeholder={splitProviders ? msg("模型或供应商") : msg("搜索模型")} aria-label={msg("搜索历史模型")}
           bind:value={search} oninput={() => { if (table) table.scrollTop = 0; }} />
       </label>
       <button class="more" aria-pressed={expanded} onclick={() => {
         if (table) table.scrollLeft = 0;
         expanded = !expanded;
         if (!expanded) { sort = "total"; ascending = false; }
-      }}>{expanded ? "精简列" : "全部列"}</button>
-      <div class="seg" role="group" aria-label="模型用量时间范围">
+      }}>{expanded ? msg("精简列") : msg("全部列")}</button>
+      <div class="seg" role="group" aria-label={msg("模型用量时间范围")}>
         {#each ranges as [value, text]}
           <button class:on={range === value} aria-pressed={range === value}
             onclick={() => { range = value; if (table) table.scrollTop = 0; }}>{text}</button>
@@ -118,12 +119,12 @@
       <table class:expanded>
         <thead>
           <tr>
-            <th>{splitProviders ? "模型 / 供应商" : "模型"}</th>
+            <th>{splitProviders ? msg("模型 / 供应商") : msg("模型")}</th>
             {#if grouped}<th>Agent</th>{/if}
             {#each columns as [key, text]}
               <th class="num" data-key={key} aria-sort={sort === key ? (ascending ? "ascending" : "descending") : "none"}>
                 <button class="sort" class:current={sort === key} onclick={() => changeSort(key)}
-                  title={text + (sort === key && !ascending ? "从低到高" : "从高到低")}>
+                  title={text + (sort === key && !ascending ? msg("从低到高") : msg("从高到低"))}>
                   {text}{#if sort === key}<span aria-hidden="true">{ascending ? "↑" : "↓"}</span>{/if}
                 </button>
               </th>
@@ -137,13 +138,13 @@
             {@const sources = contributors.get(item.key) ?? []}
             <tr>
               <td>
-                <div class="model-name" title={item.model + " · 用量占比 " + fmtPercent(share, 2)}>
-                  <button class="model-link" title={"查看 " + item.model + " 的请求"}
+                <div class="model-name" title={localModelLabel(item.model) + msg(" · 用量占比 ") + fmtPercent(share, 2)}>
+                  <button class="model-link" title={msg("查看 {0} 的请求", localModelLabel(item.model))}
                     onclick={() => openModel(item.model, item.provider)}>{modelName(item.model)}</button>
                   {#if item.usage.cost == null && item.agents.includes("claude-desktop") && snapshot.model_hints?.[item.model]}
-                    <div class="row-sub" title="其他同名请求的返回型号，仅作参考，未计入费用">参考 · {modelName(snapshot.model_hints[item.model])}</div>
+                    <div class="row-sub" title={msg("其他同名请求的返回型号，仅作参考，未计入费用")}>{msg("参考 ·")} {modelName(snapshot.model_hints[item.model])}</div>
                   {/if}
-                  {#if item.provider}<div class="row-sub" title={item.provider}>{item.provider}</div>{/if}
+                  {#if item.provider}<div class="row-sub" title={localModelLabel(item.provider)}>{localModelLabel(item.provider)}</div>{/if}
                   <span class="bar"><i style:background={modelColor(item.model)} style:width={share * 100 + "%"}></i></span>
                 </div>
               </td>
@@ -151,9 +152,9 @@
                 <td>
                   <div class="sources">
                     {#each sources as id (id)}
-                      <button title={agentName(id) + " · 查看请求"} aria-label={"查看 " + agentName(id) + " 的 " + item.model + " 请求"}
+                      <button title={agentName(id) + msg(" · 查看请求")} aria-label={msg("查看 {0} 的 {1} 请求", agentName(id), localModelLabel(item.model))}
                         onclick={() => openModel(item.model, item.provider, id)}>
-                        <Mark {id} name={agentName(id)} />
+                        <Mark {id} />
                         {#if sources.length === 1}<span>{agentName(id)}</span>{/if}
                       </button>
                     {/each}
@@ -163,9 +164,9 @@
               {#each columns as [key]}
                 {@const value = metric(item.usage, key)}
                 <td class="num" data-key={key} class:unknown={value == null}
-                  title={key === "cost" ? "按已知官方单价估算" : key === "hit" || value == null ? undefined : fmtInt(value)}>
+                  title={key === "cost" ? msg("按已知官方单价估算") : key === "hit" || value == null ? undefined : fmtInt(value)}>
                   {#if key === "hit"}{hitRate(item.usage)}
-                  {:else if key === "cost"}{value == null ? "未计价" : fmtCost(value, currency)}
+                  {:else if key === "cost"}{value == null ? msg("未计价") : fmtCost(value, currency)}
                   {:else if key === "total"}<b>{fmtCompact(count)}</b>
                   {:else if value != null}{key === "messages" ? fmtInt(value) : fmtCompact(value)}{/if}
                 </td>
@@ -177,9 +178,9 @@
     </div>
   {:else}
     <div class="empty">
-      <b>{!snapshot.backfill.done ? "正在读取历史会话…" : search ? "没有匹配的模型" : "此时段暂无模型用量"}</b>
-      {#if search}<button class="session-link" onclick={() => search = ""}>清除搜索</button>
-      {:else if range !== "all"}<button class="session-link" onclick={() => range = "all"}>查看全部时段</button>{/if}
+      <b>{!snapshot.backfill.done ? msg("正在读取历史会话…") : search ? msg("没有匹配的模型") : msg("此时段暂无模型用量")}</b>
+      {#if search}<button class="session-link" onclick={() => search = ""}>{msg("清除搜索")}</button>
+      {:else if range !== "all"}<button class="session-link" onclick={() => range = "all"}>{msg("查看全部时段")}</button>{/if}
     </div>
   {/if}
 </section>
@@ -202,7 +203,6 @@
   .sources { gap: 2px; max-width: 176px; flex-wrap: wrap; }
   .sources button { gap: 5px; padding: 2px; border-radius: 5px; font-size: 12px; color: var(--secondary); }
   .sources button:hover { color: var(--accent); background: var(--soft); }
-  .sources :global(.mark), .sources :global(svg) { width: 16px; height: 16px; }
   .history-models table:not(.expanded) { min-width: 0; }
   @container monitor (max-width: 1190px) {
     .history-models :is(th,td) { padding-inline: 6px; }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { msg } from "../i18n/desktop.js";
   import type { UsagePeriod } from "../types/index.js";
   import { periodTabs } from "../views/periodMode.js";
   import { settings } from "../stores/settings.js";
@@ -11,7 +12,7 @@
   let { active, onChange }: Props = $props();
 
   let tabs = $derived(periodTabs($settings.rollingPeriods, $tr).map((tab) =>
-    tab.value === "5h" ? { ...tab, label: "近 5 小时" } : tab,
+    tab.value === "5h" ? { ...tab, label: msg("近 5 小时") } : tab,
   ));
 
   let activeIdx = $derived(Math.max(tabs.findIndex((t) => t.value === active), 0));
